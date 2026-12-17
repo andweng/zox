@@ -34,6 +34,8 @@ nav = [
 ]
 
 [project.theme]
+# Template overrides: the home page's <title>.
+custom_dir = "overrides"
 logo = "media/logo.png"
 favicon = "media/favicon.png"
 language = "en"

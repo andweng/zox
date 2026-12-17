@@ -1,0 +1,6 @@
+{#- The home page's title, which would otherwise repeat the site name ("zox - zox"). Zensical
+    leaves page.is_homepage unset, so the home page is the titled page with an empty URL. -#}
+{% extends "base.html" %}
+{% block htmltitle %}
+  {% if page.title and not page.url %}<title>zox - a uv-native Python task runner</title>{% else %}{{ super() }}{% endif %}
+{% endblock %}
