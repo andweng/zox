@@ -34,12 +34,9 @@ jobs:
         run: cargo test --lib --test docs 2>&1 | cut -c1-2000
         shell: bash
       - name: Check links
-        # Other sites can be slow or rate-limit; this gates nothing until go-live.
-        continue-on-error: true
         # The 404 page links from the site root, which a file:// check can't resolve.
         run: >-
           uvx linkchecker@10.6.0 --check-extern
-          --ignore-url='^https://(zox\.sh|github\.com/andweng/zox|raw\.githubusercontent\.com/andweng/zox|pypi\.org/project/zox|crates\.io/crates/zox)'
           --ignore-url='/404\.html$' site/index.html
 
   deploy:
