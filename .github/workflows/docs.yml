@@ -30,7 +30,9 @@ jobs:
           uvx pymarkdownlnt@0.9.43 --config .pymarkdown.yaml scan -r
           -e 'docs/superpowers/**' -e 'docs/tools/**' docs README.md
       - name: Check examples, snippets and the reference
-        run: cargo test --lib --test docs
+        # One test prints 64 KiB lines, and GitHub's log loses everything after them.
+        run: cargo test --lib --test docs 2>&1 | cut -c1-2000
+        shell: bash
       - name: Check links
         # Other sites can be slow or rate-limit; this gates nothing until go-live.
         continue-on-error: true
