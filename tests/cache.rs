@@ -56,12 +56,13 @@ fn cache_list_shows_projects_sizes_and_missing() {
     let (a, b) = (ran(cache.path()), ran(cache.path()));
     let (a_path, b_path) = (real(a.path()), real(b.path()));
     drop(b);
-    // With HOME at the temp dirs' parent, paths under it are shown from `~`.
+    // With HOME at the temp dirs' parent, paths under it are shown from `~`. Both are resolved:
+    // macOS's temp dir is behind a symlink, and zox shows the cache dir as it was given.
     let home = a_path.parent().unwrap();
     let o = command(env!("CARGO_BIN_EXE_zox"))
         .args(["cache", "list"])
         .current_dir(cache.path())
-        .env("ZOX_CACHE_DIR", cache.path())
+        .env("ZOX_CACHE_DIR", real(cache.path()))
         .env("HOME", home)
         .output()
         .unwrap();

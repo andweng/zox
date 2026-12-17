@@ -34,8 +34,9 @@ fn builds_live_in_the_cache_not_the_project() {
         .collect();
     kept.sort();
     assert_eq!(kept, [".gitignore", "locks", "logs", "tree.lock"]);
-    let entry = cache_entry(dir.path());
+    // Resolved, as zox resolves its cwd: macOS's temp dir is behind a symlink.
     let real = std::fs::canonicalize(dir.path()).unwrap();
+    let entry = cache_entry(&real);
     assert_eq!(
         std::fs::read_to_string(entry.join("project")).unwrap(),
         real.to_str().unwrap()
