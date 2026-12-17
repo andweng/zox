@@ -20,6 +20,8 @@ enum When {
     File(PathBuf),
     /// The program is stopped (Ctrl+Z).
     Stopped,
+    /// The program has ended and the kernel is finishing its exit.
+    Exiting,
 }
 
 impl When {
@@ -28,13 +30,20 @@ impl When {
             When::Start => true,
             When::Output(s) => out.windows(s.len()).any(|w| w == s.as_bytes()),
             When::File(p) => p.exists(),
-            // ps, not /proc: macOS has no /proc. A stopped process's state starts with T.
-            When::Stopped => std::process::Command::new("ps")
-                .args(["-o", "stat=", "-p", &pid.to_string()])
-                .output()
-                .is_ok_and(|o| o.stdout.trim_ascii_start().starts_with(b"T")),
+            When::Stopped => stat(pid).starts_with('T'),
+            // E: macOS, where the process waits there for its terminal to drain.
+            When::Exiting => stat(pid).contains(['E', 'Z']),
         }
     }
+}
+
+/// The process's state as `ps` shows it: ps, not /proc, since macOS has no /proc.
+fn stat(pid: u32) -> String {
+    std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
 }
 
 /// What the terminal, or its user, does to the program.
@@ -491,12 +500,15 @@ fn a_paused_terminal_holds_up_neither_the_run_nor_ctrl_c() {
          \"open('started','w').close(); import time; time.sleep(30)\"]]\n",
     );
     // Ctrl+S before zox writes anything: every write to the terminal blocks from the start.
+    // Ctrl+Q once zox has ended: on macOS a session leader's exit waits for its terminal to
+    // drain, and zox leads its session here, as a shell would in use.
     let acts = [
         (When::Start, Act::Keys(b"\x13")),
         (
             When::File(dir.path().join("started")),
             Act::Signal(libc::SIGINT),
         ),
+        (When::Exiting, Act::Keys(b"\x11")),
     ];
     let p = pty(
         dir.path(),
