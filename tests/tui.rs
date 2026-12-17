@@ -97,6 +97,23 @@ fn echo(fd: RawFd) -> bool {
     t.c_lflag & libc::ECHO != 0
 }
 
+/// Waits until the master has output, at most `limit`. select, not poll: macOS's poll has not
+/// supported devices such as terminals.
+fn readable(master: &OwnedFd, limit: Duration) {
+    let fd = master.as_raw_fd();
+    let mut tv = libc::timeval {
+        tv_sec: 0,
+        tv_usec: limit.as_micros() as _,
+    };
+    // SAFETY: fd_set and timeval are plain data; select reads and sets one fd's bit.
+    unsafe {
+        let mut set: libc::fd_set = std::mem::zeroed();
+        libc::FD_SET(fd, &mut set);
+        let none = std::ptr::null_mut();
+        libc::select(fd + 1, &mut set, none, none, &mut tv);
+    }
+}
+
 /// Everything the master has to give now, without blocking.
 fn drain(master: &OwnedFd, out: &mut Vec<u8>) {
     let mut buf = [0u8; 65536];
@@ -217,7 +234,12 @@ fn pty(
         {
             break;
         }
-        std::thread::sleep(Duration::from_millis(5));
+        // Not a sleep: macOS's pty holds about 1 KiB, so a big run would crawl at one buffer per
+        // sleep.
+        match stalled {
+            true => std::thread::sleep(Duration::from_millis(5)),
+            false => readable(&master, Duration::from_millis(5)),
+        }
     }
     drain(&master, &mut out);
     let (status, exited) = exited.unwrap();
