@@ -1,0 +1,631 @@
+diff --git a/.gitlab/ci/test.yml b/.gitlab/ci/test.yml
+index d3f8f6b36..43d47aa7e 100644
+--- a/.gitlab/ci/test.yml
++++ b/.gitlab/ci/test.yml
+@@ -17,6 +17,7 @@ minimum install:
+     - .rules_main_mr_code
+   variables:
+     PYTHON_VERSION: '3.11'
++    TEST_WORKERS: '2'  # as `test` on this runner
+   script:
+     - uvx nox -e deps
+ 
+diff --git a/docs/notebook_cache_inputs.py b/docs/notebook_cache_inputs.py
+index a92bf6b15..068f3a70f 100644
+--- a/docs/notebook_cache_inputs.py
++++ b/docs/notebook_cache_inputs.py
+@@ -17,6 +17,7 @@ import os
+ import shutil
+ import sqlite3
+ import subprocess
++import tomllib
+ from collections.abc import Iterable
+ from contextlib import closing
+ from pathlib import Path
+@@ -32,9 +33,10 @@ from pathlib import Path
+ #   docs/source/conf.py     sets no kernel environment, and a failing notebook still fails the build
+ #   jupytext.toml, the two docs cache scripts   file pairing and tooling
+ #   other nox sessions      see IGNORED_SESSIONS
++#   other zox.toml tasks    only the project [env] table and [tasks.docs] are hashed (see zox_digest)
+ # Not tracked and not detectable here: imports the static analysis cannot see, a mutable image tag, and packages
+ # fetched at run time. The nightly clean, version-tag builds and the `DOCS_CLEAN` variable are the backstops.
+-INPUT_PATHS = ("src", "uv.lock", "noxfile.py", "docs/datasets.toml")
++INPUT_PATHS = ("src", "uv.lock", "noxfile.py", "zox.toml", "docs/datasets.toml")
+ INPUT_ENV = ("DOCS_PYTHON_VERSION", "DATAEVAL_NOX_UV_EXTRAS_OVERRIDE", "DOCS_RUNNER_TAG", "CI_JOB_IMAGE")
+ # Sessions the docs job never runs. An edit to one of them must not re-execute the notebooks. A session
+ # that is not listed counts as relevant, so a new session costs one extra clean build until it is listed.
+@@ -114,10 +116,22 @@ def noxfile_digest(text: str) -> str:
+     return hashlib.sha256(kept.encode()).hexdigest()
+ 
+ 
++def zox_digest(text: str) -> str:
++    """Hash the parts of `zox.toml` the docs job reads: the project `[env]` table and `[tasks.docs]`.
++
++    Other tasks, comments and formatting do not count, including tasks `docs` depends on: today only `lint`, which CI
++    skips. If `docs` gains a dependency that runs in CI, hash that task too. Raises `tomllib.TOMLDecodeError` if `text`
++    does not parse.
++    """
++    config = tomllib.loads(text)
++    docs = {"env": config.get("env", {}), "docs": config.get("tasks", {}).get("docs", {})}
++    return hashlib.sha256(json.dumps(docs, sort_keys=True).encode()).hexdigest()
++
++
+ def execution_inputs(root: Path) -> dict:
+     """Hash tracked and new, non-ignored inputs, including working-tree edits.
+ 
+-    Raises `ValueError` if `noxfile.py` cannot be parsed, because its digest cannot be trusted.
++    Raises `ValueError` if `noxfile.py` or `zox.toml` cannot be parsed, because its digest cannot be trusted.
+     """
+     names = (
+         subprocess
+@@ -138,6 +152,11 @@ def execution_inputs(root: Path) -> dict:
+             files["noxfile.py"] = noxfile_digest((root / "noxfile.py").read_text())
+         except (SyntaxError, UnicodeDecodeError) as error:
+             raise ValueError(f"Cannot parse noxfile.py: {error}") from error
++    if "zox.toml" in files:
++        try:
++            files["zox.toml"] = zox_digest((root / "zox.toml").read_text())
++        except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
++            raise ValueError(f"Cannot parse zox.toml: {error}") from error
+     return {"files": files, "environment": {name: os.environ.get(name, "") for name in INPUT_ENV}}
+ 
+ 
+diff --git a/docs/tests/test_notebook_cache_inputs.py b/docs/tests/test_notebook_cache_inputs.py
+index 1b001da5e..53a9992b8 100644
+--- a/docs/tests/test_notebook_cache_inputs.py
++++ b/docs/tests/test_notebook_cache_inputs.py
+@@ -64,6 +64,17 @@ def docs(session):
+ """
+ 
+ 
++ZOX = """[env]
++LANG = "C"
++
++[tasks.test]
++commands = [["pytest"]]
++
++[tasks.docs]
++commands = [["sphinx-build"]]
++"""
++
++
+ @pytest.fixture
+ def checkout(tmp_path: Path) -> Path:
+     subprocess.run(["git", "init", "--quiet", str(tmp_path)], check=True)
+@@ -86,6 +97,7 @@ def checkout(tmp_path: Path) -> Path:
+     ):
+         write(tmp_path, name)
+     write(tmp_path, "noxfile.py", NOX)
++    write(tmp_path, "zox.toml", ZOX)
+     shutil.copyfile(ROOT / SCRIPT, tmp_path / SCRIPT)
+     write(tmp_path, ".gitignore", "__pycache__/\n_version.py\n.jupyter_cache/\n")
+     subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+@@ -327,6 +339,37 @@ def test_unparsable_noxfile_requires_clean_build(checkout: Path):
+     assert "Cannot parse noxfile.py" in result.stdout
+ 
+ 
++def test_repository_zox_toml_parses():
++    # The fixture is TOML 1.0; zox also accepts 1.1, whose multi-line inline tables tomllib rejects.
++    cache_inputs.zox_digest((ROOT / "zox.toml").read_text())
++
++
++def test_zox_digest_reads_only_env_and_docs():
++    digest = cache_inputs.zox_digest
++    base = digest(ZOX)
++    assert digest(ZOX.replace('[["pytest"]]', '[["pytest", "-x"]]')) == base
++    assert digest("# a comment\n" + ZOX.replace(" = ", "=")) == base
++    assert digest(ZOX.replace('[["sphinx-build"]]', '[["sphinx-build", "-W"]]')) != base
++    assert digest(ZOX.replace('"C"', '"en"')) != base
++
++
++@pytest.mark.parametrize(
++    ("old", "new", "code"),
++    [('[["pytest"]]', '[["pytest", "-x"]]', 0), ('[["sphinx-build"]]', '[["sphinx-build", "-W"]]', 1)],
++)
++def test_zox_toml_edits_force_a_clean_build_only_in_env_and_docs(checkout: Path, old: str, new: str, code: int):
++    path = checkout / "zox.toml"
++    path.write_text(path.read_text().replace(old, new))
++    assert run(checkout, "check").returncode == code
++
++
++def test_unparsable_zox_toml_requires_clean_build(checkout: Path):
++    write(checkout, "zox.toml", "[env\n")
++    result = run(checkout, "check")
++    assert result.returncode == 1
++    assert "Cannot parse zox.toml" in result.stdout
++
++
+ def test_manifest_from_before_this_change_requires_one_clean_build(checkout: Path):
+     manifest = json.loads((checkout / MANIFEST).read_text())
+     del manifest["environment"]["CI_JOB_IMAGE"]
+diff --git a/noxfile.py b/noxfile.py
+index de0422833..c6f219ffd 100644
+--- a/noxfile.py
++++ b/noxfile.py
+@@ -29,6 +29,9 @@ def available_cpus(cgroup: Path = Path("/sys/fs/cgroup")) -> int:
+ 
+ # pytest-xdist workers: TEST_WORKERS (default 4), never more than the CPUs the container may use.
+ TEST_WORKERS = min(int(os.environ.get("TEST_WORKERS") or 4), available_cpus())
++# Schedule small batches so the expensive calibration cases in a single
++# module can run on different workers instead of leaving other workers idle.
++XDIST_ARGS = [f"-n{TEST_WORKERS}", "--dist", "load", "--maxschedchunk=10"]
+ 
+ # Try importing nox_uv. If it fails, define a fallback decorator.
+ try:
+@@ -257,9 +260,6 @@ def test(session: nox.Session) -> None:
+ 
+     # Standard pytest configuration
+     pytest_args = ["-m", "not cuda", "-q"]
+-    # Schedule small batches so the expensive calibration cases in a single
+-    # module can run on different workers instead of leaving other workers idle.
+-    xdist_args = [f"-n{TEST_WORKERS}", "--dist", "load", "--maxschedchunk=10"]
+     cov_args = ["--cov", f"--junitxml=output/junit.{python_version}.xml"]
+     cov_term_args = ["--cov-report", "term-missing"]
+     cov_xml_args = ["--cov-report", f"xml:output/coverage.{python_version}.xml"]
+@@ -268,7 +268,7 @@ def test(session: nox.Session) -> None:
+     session.run(
+         "pytest",
+         *pytest_args,
+-        *xdist_args,
++        *XDIST_ARGS,
+         *cov_args,
+         *cov_term_args,
+         *cov_xml_args,
+@@ -320,8 +320,8 @@ def type(session: nox.Session) -> None:  # noqa: A001
+ def deps(session: nox.Session) -> None:
+     """Run unit tests against minimum supported Python with lowest declared dependencies."""
+     session.run_install("uv", "pip", "install", ".[cpu]", "--resolution=lowest-direct")
+-    session.run_install("uv", "pip", "install", "pytest")
+-    session.run("pytest", "-q", "-m", "not (optional or ffmpeg)")
++    session.run_install("uv", "pip", "install", "pytest", "pytest-xdist")
++    session.run("pytest", "-q", *XDIST_ARGS, "-m", "not (optional or ffmpeg)")
+ 
+ 
+ @session(uv_only_groups=["lint"], uv_no_install_project=True)
+diff --git a/scripts/docsync.py b/scripts/docsync.py
+new file mode 100644
+index 000000000..5c85bec46
+--- /dev/null
++++ b/scripts/docsync.py
+@@ -0,0 +1,65 @@
++"""Sync notebook .py/.ipynb pairs.
++
++python scripts/docsync.py               # sync, and warn about orphan .ipynb files
++python scripts/docsync.py adopt [stem ...]   # generate .py scripts for orphan .ipynb files
++python scripts/docsync.py prune [stem ...]   # delete orphan .ipynb files
++"""
++
++import subprocess
++import sys
++from pathlib import Path
++
++NOTEBOOK_DIR = Path("docs/source/notebooks")
++
++
++def orphans(ipynb: set[str], py: set[str], args: list[str]) -> "tuple[str | None, list[str]]":
++    """The action `args` asks for, and the orphan stems it acts on. Exits with a message on a bad request.
++
++    The .py scripts are the committed source of truth and the .ipynb files are gitignored build artifacts, so an
++    .ipynb without a script pair is usually left over from another branch rather than a new notebook. Adopting one
++    into a script, or deleting it, is opt-in.
++    """
++    adopt, prune = "adopt" in args, "prune" in args
++    if adopt and prune:
++        sys.exit("Pass either 'adopt' or 'prune', not both")
++    selected = {arg for arg in args if arg not in {"adopt", "prune"}}
++    if selected and not (adopt or prune):
++        sys.exit(f"Notebook names require 'adopt' or 'prune': {', '.join(sorted(selected))}")
++    found = sorted(ipynb - py)
++    if selected:
++        if unknown := selected - set(found):
++            sys.exit(f"Not an orphan notebook: {', '.join(sorted(unknown))}")
++        found = sorted(selected)
++    return ("adopt" if adopt else "prune" if prune else None), found
++
++
++def main(args: list[str]) -> None:
++    action, stems = orphans(
++        {p.stem for p in NOTEBOOK_DIR.glob("*.ipynb")}, {p.stem for p in NOTEBOOK_DIR.glob("*.py")}, args
++    )
++    for stem in stems:
++        notebook = NOTEBOOK_DIR / f"{stem}.ipynb"
++        if action == "adopt":
++            print(f"Generating script for notebook: {notebook.name}")
++            subprocess.run(["jupytext", "--to", "py:percent", str(notebook)], check=True)
++        elif action == "prune":
++            print(f"Removing orphan notebook: {notebook.name}")
++            notebook.unlink()
++        else:
++            print(f"Skipping orphan notebook (no {stem}.py pair): {notebook.name}", file=sys.stderr)
++    if stems and not action:
++        print(
++            "Orphan notebooks are usually left over from another branch. Delete them with "
++            "'zox docsync -- prune [name ...]', or keep a new one with 'zox docsync -- adopt [name ...]'.",
++            file=sys.stderr,
++        )
++    # Bidirectional sync through jupytext.toml's pairing: whichever side is stale is updated. jupytext expands the
++    # pattern itself.
++    subprocess.run(["jupytext", "--sync", f"{NOTEBOOK_DIR}/*.py"], check=True)
++
++
++if __name__ == "__main__":
++    try:
++        main(sys.argv[1:])
++    except subprocess.CalledProcessError as error:
++        sys.exit(error.returncode)
+diff --git a/scripts/export_dependencies.py b/scripts/export_dependencies.py
+new file mode 100644
+index 000000000..ec87a1206
+--- /dev/null
++++ b/scripts/export_dependencies.py
+@@ -0,0 +1,70 @@
++"""Regenerate the dependency files exported from pyproject.toml and uv.lock.
++
++The `lock` and `check` tasks share this script, so the two cannot disagree about what "up to date" means. The
++commands must match byte for byte, arguments included: both `uv export` and `p2c` record the invoking command line in
++the file header, so regenerating with different arguments would differ on the header alone.
++"""
++
++import subprocess
++import sys
++from pathlib import Path
++
++DEVICE_VARIANTS = ["cpu", "cu126", "cu130"]
++
++# Files derived from pyproject.toml + uv.lock and committed alongside them. They are what the pip and conda install
++# lanes validate against, so a stale copy means those lanes certify an environment nobody ships.
++EXPORTED_DEPENDENCY_FILES = [f"requirements.{variant}.txt" for variant in DEVICE_VARIANTS] + [
++    "requirements.dev.txt",
++    "environment.yml",
++]
++
++
++def main() -> None:
++    for variant in DEVICE_VARIANTS:
++        out = Path(f"requirements.{variant}.txt")
++        subprocess.run(
++            [
++                "uv",
++                "export",
++                "--no-emit-project",
++                "--no-dev",
++                "--extra",
++                variant,
++                "--extra",
++                "onnx" if variant == "cpu" else f"onnx-{variant}",
++                "--extra",
++                "opencv",
++                "-o",
++                str(out),
++            ],
++            check=True,
++        )
++        # uv export does not emit index directives; prepend the matching PyTorch index.
++        out.write_text(f"--extra-index-url https://download.pytorch.org/whl/{variant}\n{out.read_text()}")
++
++    subprocess.run(
++        ["uv", "export", "--no-emit-project", "--extra", "onnx", "--extra", "opencv", "-o", "requirements.dev.txt"],
++        check=True,
++    )
++    subprocess.run(
++        [
++            "p2c",
++            "yaml",
++            "--pyproject",
++            "pyproject.toml",
++            "--python-include",
++            "infer",
++            "--name",
++            "dataeval",
++            "--output",
++            "environment.yml",
++        ],
++        check=True,
++    )
++
++
++if __name__ == "__main__":
++    try:
++        main()
++    except subprocess.CalledProcessError as error:
++        sys.exit(error.returncode)
+diff --git a/scripts/type_completeness.py b/scripts/type_completeness.py
+new file mode 100644
+index 000000000..e57163c67
+--- /dev/null
++++ b/scripts/type_completeness.py
+@@ -0,0 +1,37 @@
++"""NFR-3: public type completeness must stay above 90%.
++
++pyright exits 1 when it reports any diagnostic, so the score is read from its JSON report rather than from the exit
++code.
++"""
++
++import json
++import subprocess
++import sys
++
++
++def completeness(report: str) -> float:
++    return json.loads(report)["typeCompleteness"]["completenessScore"]
++
++
++def gate(score: float) -> "str | None":
++    """The failure message when `score` is 90% or below, else None."""
++    return f"Type completeness {score:.1%} is not above the 90% required by NFR-3" if score <= 0.9 else None
++
++
++def main() -> int:
++    run = subprocess.run(
++        ["pyright", "--ignoreexternal", "--verifytypes", "dataeval", "--outputjson"], capture_output=True, text=True
++    )
++    if run.returncode not in (0, 1):
++        sys.stderr.write(run.stderr)
++        return run.returncode
++    score = completeness(run.stdout)
++    print(f"Type completeness: {score:.1%}")
++    if message := gate(score):
++        print(message, file=sys.stderr)
++        return 1
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/tests/test_docsync.py b/tests/test_docsync.py
+new file mode 100644
+index 000000000..b07628bc4
+--- /dev/null
++++ b/tests/test_docsync.py
+@@ -0,0 +1,28 @@
++import pytest
++
++from scripts import docsync
++
++pytestmark = pytest.mark.infrastructure
++
++
++def test_adopt_and_prune_together_are_rejected():
++    with pytest.raises(SystemExit, match="Pass either 'adopt' or 'prune', not both"):
++        docsync.orphans({"a"}, set(), ["adopt", "prune"])
++
++
++def test_names_need_an_action():
++    with pytest.raises(SystemExit, match="Notebook names require 'adopt' or 'prune': a"):
++        docsync.orphans({"a"}, set(), ["a"])
++
++
++def test_a_named_notebook_must_be_an_orphan():
++    with pytest.raises(SystemExit, match="Not an orphan notebook: b"):
++        docsync.orphans({"a", "b"}, {"b"}, ["prune", "b"])
++
++
++def test_without_arguments_orphans_are_only_listed():
++    assert docsync.orphans({"a", "b"}, {"b"}, []) == (None, ["a"])
++
++
++def test_an_action_without_names_takes_every_orphan():
++    assert docsync.orphans({"a", "b", "c"}, {"b"}, ["adopt"]) == ("adopt", ["a", "c"])
+diff --git a/tests/test_type_completeness.py b/tests/test_type_completeness.py
+new file mode 100644
+index 000000000..de7b9fd34
+--- /dev/null
++++ b/tests/test_type_completeness.py
+@@ -0,0 +1,14 @@
++import pytest
++
++from scripts import type_completeness as tc
++
++pytestmark = pytest.mark.infrastructure
++
++
++def test_score_is_read_from_pyrights_report():
++    assert tc.completeness('{"typeCompleteness": {"completenessScore": 0.93}}') == 0.93
++
++
++def test_gate_fails_at_ninety_percent_and_below():
++    assert tc.gate(0.9) == "Type completeness 90.0% is not above the 90% required by NFR-3"
++    assert tc.gate(0.9001) is None
+diff --git a/zox.toml b/zox.toml
+new file mode 100644
+index 000000000..250043675
+--- /dev/null
++++ b/zox.toml
+@@ -0,0 +1,197 @@
++# zox tasks in place of noxfile.py. CI still runs nox until zox is publicly installable.
++#
++# A bare `zox` runs nox's default set (test, type, deps, lint, doctest, check), test and type on Python 3.14, the interpreter nox ran them on.
++# Locally `lint` fixes files, so every task that reads the code waits for it; with CI set, `lint` only checks.
++
++[env]  # every task; a task's own env wins. Each keeps a value set on the host, as the noxfile's setdefault did.
++NUMBA_CACHE_DIR = { value = "{root}/.numba-cache", unless = { env.NUMBA_CACHE_DIR = true } }
++NUMBA_ENABLE_CACHING = { value = "1", unless = { env.NUMBA_ENABLE_CACHING = true } }
++UV_VENV_CLEAR = { value = "1", unless = { env.UV_VENV_CLEAR = true } }
++# Thread pools (torch through OpenMP, BLAS, numba) default to one thread per CPU on the machine; size them to the
++# task's CPUs instead, so a task does not crowd out the others zox runs beside it.
++OMP_NUM_THREADS = { value = "{cpus}", unless = { env.OMP_NUM_THREADS = true } }
++MKL_NUM_THREADS = { value = "{cpus}", unless = { env.MKL_NUM_THREADS = true } }
++OPENBLAS_NUM_THREADS = { value = "{cpus}", unless = { env.OPENBLAS_NUM_THREADS = true } }
++NUMBA_NUM_THREADS = { value = "{cpus}", unless = { env.NUMBA_NUM_THREADS = true } }
++
++[tasks.lint]
++package = "none"
++groups = ["lint"]
++options.check = { type = "flag", default = { env = "CI" }, help = "Check formatting instead of fixing it" }
++commands = [
++  ["ruff", "check", "--preview", "--show-fixes", "--exit-non-zero-on-fix", "--fix"],
++  ["ruff", "format", "--preview", { add = ["--check"], when = { opt.check = true }, else = ["."] }],
++  ["codespell"],
++  ["typos"],
++]
++
++[tasks.check]
++python = "3.11"
++package = "none"
++groups = ["lock"]
++commands = [
++  ["uv", "lock", "--check"],
++  ["python", "scripts/export_dependencies.py"],
++  ["git", "diff", "--exit-code", "--", "requirements.cpu.txt", "requirements.cu126.txt", "requirements.cu130.txt",
++   "requirements.dev.txt", "environment.yml"],
++]
++
++[tasks.lock]
++default = false
++env_mode = "frozen"
++python = "3.11"
++package = "none"
++groups = ["lock"]
++options.upgrade = { type = "flag", help = "Upgrade every locked dependency" }
++commands = [
++  ["uv", "lock", { add = ["--upgrade"], when = { opt.upgrade = true } }],
++  ["python", "scripts/export_dependencies.py"],
++]
++
++[tasks.test]
++package = "editable"
++matrix = { python = ["3.11", "3.12", "3.13", "3.14"] }
++default = { matrix.python = "3.14" }  # nox ran these on its own interpreter, the newest uv finds
++depends_on = [{ task = "lint", when = { env.CI = [false, ""] } }]  # CI unset or empty, as lint's `check` reads it
++groups = ["test-onnx"]
++extras = ["cpu", "opencv", "ontology", "onnx"]
++options.workers = { type = "int", default = [{ env = "TEST_WORKERS" }, 4], help = "pytest-xdist workers" }
++options.clear-cache = { type = "flag", help = "Delete the Numba cache first" }
++cpus = "{opt.workers}"
++commands = [
++  { argv = ["sh", "-c", "rm -rf \"$NUMBA_CACHE_DIR\""], when = { opt.clear-cache = true } },
++  # Small batches let one module's expensive calibration cases spread across workers.
++  ["pytest", "-m", "not cuda", "-q", "-n", "{cpus}", "--dist", "load", "--maxschedchunk=10",
++   "--cov", "--junitxml=output/junit.{matrix.python}.xml",
++   "--cov-report", "term-missing",
++   "--cov-report", "xml:output/coverage.{matrix.python}.xml",
++   "--cov-report", "html:output/htmlcov.{matrix.python}",
++   "{posargs}"],
++]
++
++[tasks.test.env]
++COVERAGE_FILE = "output/.coverage.{matrix.python}"  # so parallel cells keep their own data
++OMP_NUM_THREADS = "1"  # each of the {cpus} xdist workers gets one thread
++MKL_NUM_THREADS = "1"
++OPENBLAS_NUM_THREADS = "1"
++NUMBA_NUM_THREADS = "1"
++
++[tasks.doctest]
++package = "editable"
++depends_on = [{ task = "lint", when = { env.CI = [false, ""] } }]  # CI unset or empty, as lint's `check` reads it
++groups = ["test-onnx"]
++extras = ["cpu", "opencv", "onnx"]
++cpus = "auto"  # its examples train torch models, whose threads stall beside other work (28 s alone on 4 CPUs, 133 s beside test on 8)
++commands = [
++  ["pytest", "-q", "--doctest-modules", "--doctest-continue-on-failure", "--disable-warnings", "{posargs}",
++   { add = ["src/dataeval", "docs/tests"], unless = { posargs = true } }],
++]
++
++[tasks.deps]  # the oldest Python with the lowest direct dependencies
++python = "3.11"
++env_mode = "resolved"
++resolution = "lowest-direct"
++package = "wheel"
++depends_on = [{ task = "lint", when = { env.CI = [false, ""] } }]  # CI unset or empty, as lint's `check` reads it
++extras = ["cpu"]
++# One lowest-direct resolve needs the test tools' floors stated (nox installs them separately, at their latest).
++packages = ["pytest>=7.3.1", "pytest-xdist>=3.6.1"]
++options.workers = { type = "int", default = [{ env = "TEST_WORKERS" }, 4], help = "pytest-xdist workers" }
++cpus = "{opt.workers}"
++env = { OMP_NUM_THREADS = "1", MKL_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", NUMBA_NUM_THREADS = "1" }  # per worker
++commands = [["pytest", "-q", "-n", "{cpus}", "--dist", "load", "--maxschedchunk=10", "-m", "not (optional or ffmpeg)"]]
++
++[tasks.type]
++package = "editable"
++matrix = { python = ["3.11", "3.12", "3.13", "3.14"] }
++default = { matrix.python = "3.14" }  # nox ran these on its own interpreter, the newest uv finds
++depends_on = [{ task = "lint", when = { env.CI = [false, ""] } }]  # CI unset or empty, as lint's `check` reads it
++groups = ["type"]
++extras = ["cpu", "opencv", "ontology", "onnx"]
++# pyright runs on node, whose default 1.8 GB heap the type cache outgrows on the 3200 MiB CI runner (exit 250).
++env = { NODE_OPTIONS = "--max-old-space-size=2176" }
++commands = [
++  ["pyright", "--stats"],
++  ["python", "scripts/type_completeness.py"],
++]
++
++[tasks.verify]  # FR/NFR compliance
++default = false
++package = "wheel"  # the wheel build runs hatch-vcs, which writes _version.py
++matrix = { python = ["3.11", "3.12", "3.13", "3.14"] }
++depends_on = [{ task = "lint", when = { env.CI = [false, ""] } }]  # CI unset or empty, as lint's `check` reads it
++groups = ["verify"]
++extras = ["cpu", "onnx", "opencv"]
++cpus = "auto"  # the cells share output/verification_report.json, so they run one at a time
++commands = [
++  ["pytest", "verification/", "-q", "--tb=short", "--junitxml=output/verify.{matrix.python}.xml", "{posargs}"],
++  ["python", "verification/generate_metarepo.py"],
++]
++
++[tasks.docs]  # `--skip` builds without executing notebooks; `--clean` clears the jupyter cache first
++default = false
++package = "editable"
++python = "{opt.python}"
++depends_on = [{ task = "lint", when = { env.CI = [false, ""] } }]  # CI unset or empty, as lint's `check` reads it
++groups = ["docs"]
++extras = ["{opt.device}", "opencv", { add = ["onnx"], when = { opt.device = "cpu" }, else = ["onnx-{opt.device}"] }]
++options.python = { default = [{ env = "DOCS_PYTHON_VERSION" }, "3.11"], help = "Python to build with" }
++options.skip = { type = "flag", help = "Build without executing notebooks" }
++options.clean = { type = "flag", help = "Clear the jupyter cache to re-execute every notebook" }
++options.charts = { type = "flag", help = "Regenerate the charts first" }
++# Commands as tables, so this file stays TOML 1.0: docs/notebook_cache_inputs.py reads it with tomllib.
++[[tasks.docs.commands]]
++argv = ["python", "docs/generate_charts.py", "--data-file", "docs/charts.json", "--output-dir",
++        "docs/source/_static/charts", "--include-js", "cdn", "--quiet"]
++when = { opt.charts = true }
++allow_failure = true
++
++[[tasks.docs.commands]]  # py:percent scripts are the source of truth; jupytext expands the pattern itself.
++argv = ["jupytext", "--to", "notebook", "--update", "docs/source/notebooks/*.py"]
++
++[[tasks.docs.commands]]
++argv = ["rm", "-rf", "docs/source/.jupyter_cache"]
++when = { opt.clean = true }
++
++[[tasks.docs.commands]]  # Cached notebook results from the orphan artifact branch, unless CI restored them already.
++argv = ["bash", "docs/fetch-docs-cache.sh"]
++when = { opt.skip = false, opt.clean = false, env.DOCS_CACHE_RESTORED = [false, ""] }
++
++[[tasks.docs.commands]]  # Inventories on disk, so an intermittent network blip cannot fail the build.
++argv = ["python", "docs/fetch-intersphinx-inventories.py", "--conf", "docs/source/conf.py", "--src-dir", "docs/source"]
++
++[[tasks.docs.commands]]
++argv = ["rm", "-rf", "output/docs"]
++
++[[tasks.docs.commands]]
++argv = ["python", "../../docs/check_notebook_cache.py", "--fix"]
++cwd = "docs/source"
++unless = { opt.skip = true }
++
++[[tasks.docs.commands]]
++argv = ["sphinx-build", "--fail-on-warning", "--keep-going", "--fresh-env", "--show-traceback", "--builder", "html",
++        "--doctree-dir", "../build/doctrees", "--define", "language=en", ".", "../../output/docs/html"]
++cwd = "docs/source"
++
++[tasks.docs.commands.env]  # The kernel environment; an edit here re-executes every notebook (docs/notebook_cache_inputs.py).
++LANG = "C"
++PYTORCH_CUDA_ALLOC_CONF = "expandable_segments:True"
++PYDEVD_DISABLE_FILE_VALIDATION = "1"
++IPYTHONDIR = "{root}/docs/source/.ipython"
++NB_EXECUTION_MODE_OVERRIDE = { value = "off", when = { opt.skip = true } }
++
++[[tasks.docs.commands]]
++argv = ["python", "../../docs/check_notebook_cache.py", "--clean"]
++cwd = "docs/source"
++unless = { opt.skip = true }
++
++[tasks.docs.options.device]
++choices = ["cpu", "cu126", "cu130"]
++default = [{ env = "DATAEVAL_NOX_UV_EXTRAS_OVERRIDE" }, { file = ".cuda-version" }, "cpu"]
++help = "PyTorch build to install"
++
++[tasks.docsync]  # `-- adopt [stem ...]` or `-- prune [stem ...]` handles orphan .ipynb files
++default = false
++package = "none"
++groups = ["docsync"]
++commands = [["python", "scripts/docsync.py", "{posargs}"]]

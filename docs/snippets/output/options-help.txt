@@ -1,0 +1,5 @@
+zox run docs --help
+docs options:
+  --[no-]skip  Build without executing notebooks
+  --device <cpu|cu126|cu130> [default: env DATAEVAL_NOX_UV_EXTRAS_OVERRIDE, file
+ .cuda-version, cpu]

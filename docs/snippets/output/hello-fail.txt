@@ -1,0 +1,38 @@
+zox run test -m python=3.12
+…
+$ pytest
+============================= test session starts =============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: ~/hello
+configfile: pyproject.toml
+collected 1 item
+
+tests/test_hello.py F                                                   [100%]
+
+================================== FAILURES ===================================
+__________________________________ test_main __________________________________
+
+capsys = <_pytest.capture.CaptureFixture object at 0x768ce034a9f0>
+
+    def test_main(capsys):
+        main()
+>       assert capsys.readouterr().out == "Hello from hello!\n"
+E       AssertionError: assert 'Hello, world!\n' == 'Hello from hello!\n'
+E
+E         - Hello from hello!
+E         + Hello, world!
+
+tests/test_hello.py:6: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_hello.py::test_main - AssertionError: assert 'Hello, world...
+============================== 1 failed in 0.02s ==============================
+pytest failed (exit code 1)
+
+───────────────────────────────────────────────────────────────────────────────
+✓ zox-wheel[python=3.12]  passed                                           0:00
+✗ test[python=3.12]       failed (exit 1)                                  0:00
+                          └─ log: .zox/logs/1797529255-1227081/test-python-3.12-
+5cef6aa2.log
+
+Summary:                  1 passed, 1 failed (total 0:00)
+Report:                   .zox/logs/1797529255-1227081/report.json

@@ -1,0 +1,9 @@
+zox list
+test[python=3.12] (default)
+test[python=3.13] (default)
+test[python=3.14] (default)
+compat[numpy=1.26,python=3.12] (default)
+compat[numpy=2.3,python=3.12] (default)
+compat[numpy=2.3,python=3.13]
+compat[numpy=2.3,python=3.14]
+minimum (default)

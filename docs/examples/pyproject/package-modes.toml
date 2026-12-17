@@ -1,0 +1,20 @@
+[tool.zox.tasks.lint]  # no package: ruff needs only itself
+groups = ["lint"]
+commands = [["ruff", "check", "."]]
+
+[tool.zox.tasks.test]
+package = "wheel"
+groups = ["test"]
+matrix = { python = ["3.12", "3.13", "3.14"] }
+commands = [["pytest", "{posargs}"]]
+
+[tool.zox.tasks.sdist]
+package = "sdist"
+python = "3.14"
+groups = ["test"]
+commands = [["pytest"]]
+
+[tool.zox.tasks.doctest]
+package = "editable"
+groups = ["test"]
+commands = [["pytest", "--doctest-modules", "src"]]

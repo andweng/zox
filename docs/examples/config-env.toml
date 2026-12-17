@@ -1,0 +1,8 @@
+[env]
+NUMBA_CACHE_DIR = { value = "{root}/.numba-cache", unless = { env.NUMBA_CACHE_DIR = true } }
+PYTHONDONTWRITEBYTECODE = "1"
+
+[tasks.test]
+groups = ["dev"]
+env = { PYTHONDONTWRITEBYTECODE = "0" }
+commands = [["pytest"]]

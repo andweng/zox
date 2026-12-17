@@ -1,0 +1,3 @@
+[tool.zox.tasks.lint]
+groups = ["dev"]
+commands = [["ruff", "check", "."]]

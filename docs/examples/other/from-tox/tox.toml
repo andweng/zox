@@ -1,0 +1,21 @@
+requires = ["tox>=4.21"]
+env_list = ["lint", "type", "py312", "py313", "py314"]
+
+[env_run_base]
+description = "Run the tests on {base_python}"
+package = "wheel"
+deps = ["pytest>=8"]
+set_env = { PYTHONDEVMODE = "1" }
+pass_env = ["CI", "GITHUB_*"]
+commands = [["pytest", { replace = "posargs", default = ["tests"], extend = true }]]
+
+[env.lint]
+description = "Lint with ruff"
+skip_install = true
+deps = ["ruff"]
+commands = [["ruff", "check", "."], ["ruff", "format", "--check", "."]]
+
+[env.type]
+description = "Type-check with mypy"
+deps = ["mypy"]
+commands = [["mypy", "src"]]

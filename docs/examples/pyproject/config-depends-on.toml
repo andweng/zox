@@ -1,0 +1,14 @@
+[tool.zox.tasks.lint]
+groups = ["dev"]
+commands = [["ruff", "check", "."]]
+
+[tool.zox.tasks.test]
+groups = ["dev"]
+matrix = { python = ["3.12", "3.13"] }
+depends_on = ["lint"]
+commands = [["pytest"]]
+
+[tool.zox.tasks.coverage]
+groups = ["dev"]
+depends_on = ["test"]
+commands = [["coverage", "report"]]

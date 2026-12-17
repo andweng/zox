@@ -1,0 +1,14 @@
+[tool.zox.tasks.lint]
+groups = ["dev"]
+commands = [
+  ["ruff", "format", { add = ["--check"], when = { env.CI = true }, else = ["."] }],
+  { argv = ["ruff", "check", "--fix", "."], unless = { env.CI = true } },
+]
+
+[tool.zox.tasks.test]
+groups = ["dev"]
+matrix = { python = ["3.12", "3.13"] }
+default = { matrix.python = "3.12" }
+depends_on = [{ task = "lint", unless = { env.CI = true } }]
+env = { OMP_NUM_THREADS = { value = "1", when = { host.os = "macos" } } }
+commands = [["pytest", "{posargs}", { add = ["tests"], unless = { posargs = true } }]]

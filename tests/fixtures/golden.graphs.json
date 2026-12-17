@@ -1,0 +1,834 @@
+{
+  "version": 1,
+  "provenance": {
+    "os": "linux",
+    "arch": "x86_64",
+    "cpus": 1,
+    "posargs": [],
+    "env": {
+      "CI": null,
+      "NUMBA_CACHE_DIR": null,
+      "TEST_WORKERS": null
+    },
+    "files": {}
+  },
+  "builds": {},
+  "tasks": {
+    "lint": {
+      "id": "lint",
+      "family": "lint",
+      "default": true,
+      "interactive": false,
+      "params": {},
+      "options": {
+        "check": {
+          "value": "false",
+          "source": "default"
+        }
+      },
+      "cpus": 1,
+      "python": null,
+      "package": "none",
+      "env_spec": {
+        "mode": "locked",
+        "groups": [
+          "lint"
+        ],
+        "extras": [],
+        "packages": []
+      },
+      "env": {
+        "NUMBA_CACHE_DIR": "<root>/.numba-cache"
+      },
+      "depends_on": [],
+      "build_dep": null,
+      "commands": [
+        {
+          "argv": [
+            "ruff",
+            "format",
+            "--preview",
+            "."
+          ],
+          "success_codes": [
+            0
+          ],
+          "env": {},
+          "cwd": null,
+          "allow_failure": false
+        }
+      ],
+      "cwd": null,
+      "source": {
+        "kind": "toml",
+        "file": "<root>/zox.toml",
+        "line": 4
+      }
+    },
+    "test[python=3.11]": {
+      "id": "test[python=3.11]",
+      "family": "test",
+      "default": true,
+      "interactive": false,
+      "params": {
+        "python": "3.11"
+      },
+      "options": {
+        "clear-cache": {
+          "value": "false",
+          "source": "default"
+        },
+        "workers": {
+          "value": "4",
+          "source": "default"
+        }
+      },
+      "cpus": 4,
+      "python": "3.11",
+      "package": "editable",
+      "env_spec": {
+        "mode": "locked",
+        "groups": [],
+        "extras": [],
+        "packages": []
+      },
+      "env": {
+        "NUMBA_CACHE_DIR": "<root>/.numba-cache"
+      },
+      "depends_on": [
+        {
+          "family": "lint"
+        }
+      ],
+      "build_dep": null,
+      "commands": [
+        {
+          "argv": [
+            "pytest",
+            "-n",
+            "{cpus}"
+          ],
+          "success_codes": [
+            0
+          ],
+          "env": {},
+          "cwd": null,
+          "allow_failure": false
+        }
+      ],
+      "cwd": null,
+      "source": {
+        "kind": "toml",
+        "file": "<root>/zox.toml",
+        "line": 9
+      }
+    },
+    "doctest": {
+      "id": "doctest",
+      "family": "doctest",
+      "default": true,
+      "interactive": false,
+      "params": {},
+      "options": {},
+      "cpus": 1,
+      "python": null,
+      "package": "editable",
+      "env_spec": {
+        "mode": "locked",
+        "groups": [],
+        "extras": [],
+        "packages": []
+      },
+      "env": {
+        "NUMBA_CACHE_DIR": "<root>/.numba-cache"
+      },
+      "depends_on": [],
+      "build_dep": null,
+      "commands": [
+        {
+          "argv": [
+            "pytest",
+            "--doctest-modules",
+            "src/dataeval",
+            "docs/tests"
+          ],
+          "success_codes": [
+            0
+          ],
+          "env": {},
+          "cwd": null,
+          "allow_failure": false
+        }
+      ],
+      "cwd": null,
+      "source": {
+        "kind": "toml",
+        "file": "<root>/zox.toml",
+        "line": 22
+      }
+    }
+  }
+}
+{
+  "version": 1,
+  "provenance": {
+    "os": "linux",
+    "arch": "x86_64",
+    "cpus": 1,
+    "posargs": [],
+    "env": {
+      "CI": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "NUMBA_CACHE_DIR": null,
+      "TEST_WORKERS": "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce"
+    },
+    "files": {}
+  },
+  "builds": {},
+  "tasks": {
+    "lint": {
+      "id": "lint",
+      "family": "lint",
+      "default": true,
+      "interactive": false,
+      "params": {},
+      "options": {
+        "check": {
+          "value": "false",
+          "source": "default"
+        }
+      },
+      "cpus": 1,
+      "python": null,
+      "package": "none",
+      "env_spec": {
+        "mode": "locked",
+        "groups": [
+          "lint"
+        ],
+        "extras": [],
+        "packages": []
+      },
+      "env": {
+        "NUMBA_CACHE_DIR": "<root>/.numba-cache"
+      },
+      "depends_on": [],
+      "build_dep": null,
+      "commands": [
+        {
+          "argv": [
+            "ruff",
+            "format",
+            "--preview",
+            "."
+          ],
+          "success_codes": [
+            0
+          ],
+          "env": {},
+          "cwd": null,
+          "allow_failure": false
+        }
+      ],
+      "cwd": null,
+      "source": {
+        "kind": "toml",
+        "file": "<root>/zox.toml",
+        "line": 4
+      }
+    },
+    "test[python=3.11]": {
+      "id": "test[python=3.11]",
+      "family": "test",
+      "default": true,
+      "interactive": false,
+      "params": {
+        "python": "3.11"
+      },
+      "options": {
+        "clear-cache": {
+          "value": "false",
+          "source": "default"
+        },
+        "workers": {
+          "value": "3",
+          "source": "env:TEST_WORKERS"
+        }
+      },
+      "cpus": 3,
+      "python": "3.11",
+      "package": "editable",
+      "env_spec": {
+        "mode": "locked",
+        "groups": [],
+        "extras": [],
+        "packages": []
+      },
+      "env": {
+        "NUMBA_CACHE_DIR": "<root>/.numba-cache"
+      },
+      "depends_on": [
+        {
+          "family": "lint"
+        }
+      ],
+      "build_dep": null,
+      "commands": [
+        {
+          "argv": [
+            "pytest",
+            "-n",
+            "{cpus}"
+          ],
+          "success_codes": [
+            0
+          ],
+          "env": {},
+          "cwd": null,
+          "allow_failure": false
+        }
+      ],
+      "cwd": null,
+      "source": {
+        "kind": "toml",
+        "file": "<root>/zox.toml",
+        "line": 9
+      }
+    },
+    "test[python=3.12]": {
+      "id": "test[python=3.12]",
+      "family": "test",
+      "default": false,
+      "interactive": false,
+      "params": {
+        "python": "3.12"
+      },
+      "options": {
+        "clear-cache": {
+          "value": "false",
+          "source": "default"
+        },
+        "workers": {
+          "value": "3",
+          "source": "env:TEST_WORKERS"
+        }
+      },
+      "cpus": 3,
+      "python": "3.12",
+      "package": "editable",
+      "env_spec": {
+        "mode": "locked",
+        "groups": [],
+        "extras": [],
+        "packages": []
+      },
+      "env": {
+        "NUMBA_CACHE_DIR": "<root>/.numba-cache"
+      },
+      "depends_on": [
+        {
+          "family": "lint"
+        }
+      ],
+      "build_dep": null,
+      "commands": [
+        {
+          "argv": [
+            "pytest",
+            "-n",
+            "{cpus}"
+          ],
+          "success_codes": [
+            0
+          ],
+          "env": {},
+          "cwd": null,
+          "allow_failure": false
+        }
+      ],
+      "cwd": null,
+      "source": {
+        "kind": "toml",
+        "file": "<root>/zox.toml",
+        "line": 9
+      }
+    },
+    "test[python=3.13]": {
+      "id": "test[python=3.13]",
+      "family": "test",
+      "default": false,
+      "interactive": false,
+      "params": {
+        "python": "3.13"
+      },
+      "options": {
+        "clear-cache": {
+          "value": "false",
+          "source": "default"
+        },
+        "workers": {
+          "value": "3",
+          "source": "env:TEST_WORKERS"
+        }
+      },
+      "cpus": 3,
+      "python": "3.13",
+      "package": "editable",
+      "env_spec": {
+        "mode": "locked",
+        "groups": [],
+        "extras": [],
+        "packages": []
+      },
+      "env": {
+        "NUMBA_CACHE_DIR": "<root>/.numba-cache"
+      },
+      "depends_on": [
+        {
+          "family": "lint"
+        }
+      ],
+      "build_dep": null,
+      "commands": [
+        {
+          "argv": [
+            "pytest",
+            "-n",
+            "{cpus}"
+          ],
+          "success_codes": [
+            0
+          ],
+          "env": {},
+          "cwd": null,
+          "allow_failure": false
+        }
+      ],
+      "cwd": null,
+      "source": {
+        "kind": "toml",
+        "file": "<root>/zox.toml",
+        "line": 9
+      }
+    },
+    "test[python=3.14]": {
+      "id": "test[python=3.14]",
+      "family": "test",
+      "default": false,
+      "interactive": false,
+      "params": {
+        "python": "3.14"
+      },
+      "options": {
+        "clear-cache": {
+          "value": "false",
+          "source": "default"
+        },
+        "workers": {
+          "value": "3",
+          "source": "env:TEST_WORKERS"
+        }
+      },
+      "cpus": 3,
+      "python": "3.14",
+      "package": "editable",
+      "env_spec": {
+        "mode": "locked",
+        "groups": [],
+        "extras": [],
+        "packages": []
+      },
+      "env": {
+        "NUMBA_CACHE_DIR": "<root>/.numba-cache"
+      },
+      "depends_on": [
+        {
+          "family": "lint"
+        }
+      ],
+      "build_dep": null,
+      "commands": [
+        {
+          "argv": [
+            "pytest",
+            "-n",
+            "{cpus}"
+          ],
+          "success_codes": [
+            0
+          ],
+          "env": {},
+          "cwd": null,
+          "allow_failure": false
+        }
+      ],
+      "cwd": null,
+      "source": {
+        "kind": "toml",
+        "file": "<root>/zox.toml",
+        "line": 9
+      }
+    }
+  }
+}
+{
+  "version": 1,
+  "provenance": {
+    "os": "linux",
+    "arch": "x86_64",
+    "cpus": 1,
+    "posargs": [],
+    "env": {
+      "DATAEVAL_NOX_UV_EXTRAS_OVERRIDE": null,
+      "NUMBA_CACHE_DIR": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "files": {
+      ".cuda-version": "93ee08ef9f5f5d3d8e45e252f37bb9a9520054c4e394892223be98dbdfc9b789"
+    }
+  },
+  "builds": {},
+  "tasks": {
+    "docs": {
+      "id": "docs",
+      "family": "docs",
+      "default": false,
+      "interactive": false,
+      "params": {},
+      "options": {
+        "device": {
+          "value": "cu130",
+          "source": "file:.cuda-version"
+        },
+        "skip": {
+          "value": "true",
+          "source": "cli"
+        }
+      },
+      "cpus": 1,
+      "python": null,
+      "package": "editable",
+      "env_spec": {
+        "mode": "locked",
+        "groups": [],
+        "extras": [
+          "cu130",
+          "opencv",
+          "onnx-cu130"
+        ],
+        "packages": []
+      },
+      "env": {},
+      "depends_on": [],
+      "build_dep": null,
+      "commands": [
+        {
+          "argv": [
+            "sphinx-build",
+            "-b",
+            "html",
+            ".",
+            "../../output/docs/html"
+          ],
+          "success_codes": [
+            0
+          ],
+          "env": {
+            "NB_EXECUTION_MODE_OVERRIDE": "off"
+          },
+          "cwd": "docs/source",
+          "allow_failure": false
+        }
+      ],
+      "cwd": null,
+      "source": {
+        "kind": "toml",
+        "file": "<root>/zox.toml",
+        "line": 27
+      }
+    }
+  }
+}
+{
+  "version": 1,
+  "provenance": {
+    "os": "linux",
+    "arch": "x86_64",
+    "cpus": 1,
+    "posargs": [
+      "x",
+      "{y}"
+    ],
+    "env": {
+      "NUMBA_CACHE_DIR": null
+    },
+    "files": {}
+  },
+  "builds": {},
+  "tasks": {
+    "doctest": {
+      "id": "doctest",
+      "family": "doctest",
+      "default": true,
+      "interactive": false,
+      "params": {},
+      "options": {},
+      "cpus": 1,
+      "python": null,
+      "package": "editable",
+      "env_spec": {
+        "mode": "locked",
+        "groups": [],
+        "extras": [],
+        "packages": []
+      },
+      "env": {
+        "NUMBA_CACHE_DIR": "<root>/.numba-cache"
+      },
+      "depends_on": [],
+      "build_dep": null,
+      "commands": [
+        {
+          "argv": [
+            "pytest",
+            "--doctest-modules",
+            "x",
+            "{{y}}"
+          ],
+          "success_codes": [
+            0
+          ],
+          "env": {},
+          "cwd": null,
+          "allow_failure": false
+        }
+      ],
+      "cwd": null,
+      "source": {
+        "kind": "toml",
+        "file": "<root>/zox.toml",
+        "line": 22
+      }
+    }
+  }
+}
+{
+  "version": 1,
+  "provenance": {
+    "os": "linux",
+    "arch": "x86_64",
+    "cpus": 1,
+    "posargs": [],
+    "env": {
+      "NUMBA_CACHE_DIR": null
+    },
+    "files": {}
+  },
+  "builds": {},
+  "tasks": {
+    "lint": {
+      "id": "lint",
+      "family": "lint",
+      "default": true,
+      "interactive": false,
+      "params": {},
+      "options": {
+        "check": {
+          "value": "true",
+          "source": "cli"
+        }
+      },
+      "cpus": 1,
+      "python": null,
+      "package": "none",
+      "env_spec": {
+        "mode": "locked",
+        "groups": [
+          "lint"
+        ],
+        "extras": [],
+        "packages": []
+      },
+      "env": {
+        "NUMBA_CACHE_DIR": "<root>/.numba-cache"
+      },
+      "depends_on": [],
+      "build_dep": null,
+      "commands": [
+        {
+          "argv": [
+            "ruff",
+            "format",
+            "--preview",
+            "--check"
+          ],
+          "success_codes": [
+            0
+          ],
+          "env": {},
+          "cwd": null,
+          "allow_failure": false
+        }
+      ],
+      "cwd": null,
+      "source": {
+        "kind": "toml",
+        "file": "<root>/zox.toml",
+        "line": 4
+      }
+    }
+  }
+}
+{
+  "version": 1,
+  "provenance": {
+    "os": "linux",
+    "arch": "x86_64",
+    "cpus": 1,
+    "posargs": [
+      "p{q",
+      "}"
+    ],
+    "env": {},
+    "files": {}
+  },
+  "builds": {},
+  "tasks": {
+    "b[k=a{b]": {
+      "id": "b[k=a{b]",
+      "family": "b",
+      "default": true,
+      "interactive": false,
+      "params": {
+        "k": "a{b"
+      },
+      "options": {},
+      "cpus": 1,
+      "python": "<root>/r{o}t/bin/py{x}",
+      "package": "none",
+      "env_spec": {
+        "mode": {
+          "resolved": {
+            "resolution": "highest"
+          }
+        },
+        "groups": [],
+        "extras": [],
+        "packages": [
+          "<root>/r{o}t/pkg",
+          "lit{x}"
+        ]
+      },
+      "env": {
+        "K": "a{{b",
+        "L": "{{lit}}",
+        "LIT": "<root>/r{{o}}t/{{lit}}"
+      },
+      "depends_on": [],
+      "build_dep": null,
+      "commands": [
+        {
+          "argv": [
+            "echo",
+            "a{{b",
+            "<root>/r{{o}}t",
+            "{{posargs}}",
+            "p{{q",
+            "}}",
+            "x{cpus}"
+          ],
+          "success_codes": [
+            0
+          ],
+          "env": {},
+          "cwd": null,
+          "allow_failure": false
+        },
+        {
+          "argv": [
+            "ls"
+          ],
+          "success_codes": [
+            0
+          ],
+          "env": {},
+          "cwd": "<root>/r{o}t/a{b",
+          "allow_failure": false
+        }
+      ],
+      "cwd": "<root>/r{o}t/sub{d}",
+      "source": {
+        "kind": "toml",
+        "file": "<root>/r{o}t/zox.toml",
+        "line": 5
+      }
+    },
+    "b[k=c}d]": {
+      "id": "b[k=c}d]",
+      "family": "b",
+      "default": true,
+      "interactive": false,
+      "params": {
+        "k": "c}d"
+      },
+      "options": {},
+      "cpus": 1,
+      "python": "<root>/r{o}t/bin/py{x}",
+      "package": "none",
+      "env_spec": {
+        "mode": {
+          "resolved": {
+            "resolution": "highest"
+          }
+        },
+        "groups": [],
+        "extras": [],
+        "packages": [
+          "<root>/r{o}t/pkg",
+          "lit{x}"
+        ]
+      },
+      "env": {
+        "K": "c}}d",
+        "L": "{{lit}}",
+        "LIT": "<root>/r{{o}}t/{{lit}}"
+      },
+      "depends_on": [],
+      "build_dep": null,
+      "commands": [
+        {
+          "argv": [
+            "echo",
+            "c}}d",
+            "<root>/r{{o}}t",
+            "{{posargs}}",
+            "p{{q",
+            "}}",
+            "x{cpus}"
+          ],
+          "success_codes": [
+            0
+          ],
+          "env": {},
+          "cwd": null,
+          "allow_failure": false
+        },
+        {
+          "argv": [
+            "ls"
+          ],
+          "success_codes": [
+            0
+          ],
+          "env": {},
+          "cwd": "<root>/r{o}t/c}d",
+          "allow_failure": false
+        }
+      ],
+      "cwd": "<root>/r{o}t/sub{d}",
+      "source": {
+        "kind": "toml",
+        "file": "<root>/r{o}t/zox.toml",
+        "line": 5
+      }
+    }
+  }
+}

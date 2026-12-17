@@ -1,0 +1,14 @@
+# Lint config for the docs: uvx pymarkdownlnt --config .pymarkdown.yaml scan ...
+plugins:
+  # Table rows, raw HTML figures and generated snippets can't wrap; prose wraps at 100 by hand.
+  md013:
+    enabled: false
+  # Clips are <figure>/<video>, the home hero is a <div markdown>, and the README centers its logo.
+  md033:
+    allowed_elements: "!--,div,figure,figcaption,video,source,p,img"
+  # Snippets are fragments pulled into pages, and the home page and README open with the logo.
+  md041:
+    enabled: false
+  # Content tabs indent their fenced blocks, which this rule reads as a mix of styles.
+  md046:
+    enabled: false

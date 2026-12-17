@@ -1,0 +1,86 @@
+//! Helpers shared by the integration tests.
+
+use serde_json::Value;
+use std::ffi::OsStr;
+use std::path::Path;
+use std::process::Command;
+use tempfile::TempDir;
+
+/// `program`, inheriting no variable that changes the colors of `zox` or its tools, so a test
+/// sees the same output under any caller's environment.
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    let mut c = Command::new(program);
+    for v in [
+        "NO_COLOR",
+        "FORCE_COLOR",
+        "CLICOLOR_FORCE",
+        "PY_COLORS",
+        "COLUMNS",
+    ] {
+        c.env_remove(v);
+    }
+    // Relative to the test's current directory, inside its temp dir: never the real cache.
+    c.env("ZOX_CACHE_DIR", CACHE);
+    c
+}
+
+/// The cache directory every test's zox uses, relative to its current directory.
+pub const CACHE: &str = "zox-cache";
+
+/// The one project entry in `dir`'s cache.
+#[allow(dead_code)] // Not every test binary uses it.
+pub fn cache_entry(dir: &Path) -> std::path::PathBuf {
+    entry_in(&dir.join(CACHE))
+}
+
+/// The one project entry in the cache directory `cache`.
+#[allow(dead_code)]
+pub fn entry_in(cache: &Path) -> std::path::PathBuf {
+    let entries: Vec<_> = std::fs::read_dir(cache.join("projects"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    entries.into_iter().next().unwrap()
+}
+
+pub const PYPROJECT: &str = r#"[project]
+name = "demo"
+version = "1.0"
+requires-python = ">=3.10"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+"#;
+
+/// A `src/`-layout project named `demo` with `tasks` appended as TOML.
+pub fn project(tasks: &str) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    std::fs::create_dir_all(dir.path().join("src/demo")).unwrap();
+    std::fs::write(dir.path().join("src/demo/__init__.py"), "").unwrap();
+    std::fs::write(
+        dir.path().join("pyproject.toml"),
+        format!("{PYPROJECT}\n{tasks}"),
+    )
+    .unwrap();
+    dir
+}
+
+/// The only run's `report.json`.
+pub fn report(dir: &Path) -> Value {
+    let runs = reports(dir);
+    assert_eq!(runs.len(), 1, "{runs:#?}");
+    runs.into_iter().next().unwrap()
+}
+
+/// Every run's `report.json`, in no particular order.
+pub fn reports(dir: &Path) -> Vec<Value> {
+    std::fs::read_dir(dir.join(".zox/logs"))
+        .unwrap()
+        .map(|e| {
+            let file = e.unwrap().path().join("report.json");
+            serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+        })
+        .collect()
+}

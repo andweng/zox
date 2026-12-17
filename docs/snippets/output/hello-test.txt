@@ -1,0 +1,19 @@
+zox run test -m python=3.12
+…
+$ pytest
+============================= test session starts =============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0
+rootdir: ~/hello
+configfile: pyproject.toml
+collected 1 item
+
+tests/test_hello.py .                                                   [100%]
+
+============================== 1 passed in 0.01s ==============================
+
+───────────────────────────────────────────────────────────────────────────────
+✓ zox-wheel[python=3.12]  passed                                           0:00
+✓ test[python=3.12]       passed                                           0:00
+
+Summary:                  2 passed (total 0:00)
+Report:                   .zox/logs/1797529254-1227042/report.json

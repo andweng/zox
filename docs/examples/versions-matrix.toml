@@ -1,0 +1,26 @@
+[tasks.test]
+package = "wheel"
+groups = ["test"]
+matrix = { python = ["3.12", "3.13", "3.14"] }
+commands = [["pytest", "{posargs}"]]
+
+[tasks.compat]
+package = "wheel"
+env_mode = "resolved"
+groups = ["test"]
+packages = ["numpy~={matrix.numpy}.0"]
+matrix = { python = ["3.12", "3.13", "3.14"], numpy = ["1.26", "2.3"] }
+exclude = [  # numpy 1.26 has no wheels for Python 3.13 or later
+  { python = "3.13", numpy = "1.26" },
+  { python = "3.14", numpy = "1.26" },
+]
+default = { matrix.python = "3.12" }
+commands = [["pytest", "{posargs}"]]
+
+[tasks.minimum]
+package = "editable"
+env_mode = "resolved"
+resolution = "lowest-direct"
+python = "3.12"
+groups = ["test"]
+commands = [["pytest", "{posargs}"]]

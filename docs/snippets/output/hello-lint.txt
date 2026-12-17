@@ -1,0 +1,21 @@
+zox
+▸ lint
+$ uv sync --locked --only-group dev
+Using CPython 3.14.11
+Creating virtual environment at: ~/.cache/zox/…/envs/lint-da966368
+Resolved 8 packages in 0.84ms
+Installed 6 packages in 11ms
+ + iniconfig==2.3.1
+ + packaging==26.4
+ + pluggy==1.7.0
+ + pygments==2.21.0
+ + pytest==9.2.0
+ + ruff==0.17.7
+$ ruff check .
+All checks passed!
+
+───────────────────────────────────────────────────────────────────────────────
+✓ lint      passed                                                         0:00
+
+Summary:    1 passed (total 0:00)
+Report:     .zox/logs/1797529254-1227017/report.json

@@ -1,0 +1,5 @@
+zox list
+lint (default)
+test[python=3.12] (default)
+test[python=3.13] (default)
+test[python=3.14] (default)

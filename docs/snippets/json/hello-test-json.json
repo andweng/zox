@@ -1,0 +1,21 @@
+{
+  "tasks": {
+    "test[python=3.12]": {
+      // …
+      "env": {},
+      "commands": [
+        {
+          "argv": [
+            "pytest"
+          ],
+          "success_codes": [
+            0
+          ],
+          "env": {},
+          "cwd": null,
+          "allow_failure": false
+        }
+      ]
+    }
+  }
+}

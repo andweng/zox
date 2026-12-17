@@ -1,0 +1,9 @@
+[tool.zox.tasks.docs]
+package = "editable"
+groups = ["docs"]
+env = { SPHINX_STRICT = "1" }
+commands = [
+  ["sphinx-build", "-W", "docs", "docs/_build"],
+  { argv = ["python", "check_links.py"], cwd = "docs", allow_failure = true },
+  { argv = ["pytest", "docs"], success_codes = [0, 5], env = { PYTHONWARNINGS = "error" } },
+]

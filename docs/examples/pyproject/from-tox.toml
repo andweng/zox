@@ -1,0 +1,17 @@
+[tool.zox.env]  # set_env in [env_run_base] applies to every task
+PYTHONDEVMODE = "1"
+
+[tool.zox.tasks.lint]
+groups = ["lint"]
+commands = [["ruff", "check", "."], ["ruff", "format", "--check", "."]]
+
+[tool.zox.tasks.type]
+package = "wheel"
+groups = ["type"]
+commands = [["mypy", "src"]]
+
+[tool.zox.tasks.test]
+package = "wheel"
+groups = ["test"]
+matrix = { python = ["3.12", "3.13", "3.14"] }
+commands = [["pytest", "{posargs}", { add = ["tests"], unless = { posargs = true } }]]

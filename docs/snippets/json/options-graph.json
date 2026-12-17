@@ -1,0 +1,46 @@
+{
+  "tasks": {
+    "docs": {
+      // …
+      "options": {
+        "device": {
+          "value": "cu126",
+          "source": "cli"
+        },
+        "skip": {
+          "value": "false",
+          "source": "default"
+        }
+      },
+      "commands": [
+        {
+          "argv": [
+            "bash",
+            "docs/fetch-docs-cache.sh"
+          ],
+          "success_codes": [
+            0
+          ],
+          "env": {},
+          "cwd": null,
+          "allow_failure": false
+        },
+        {
+          "argv": [
+            "sphinx-build",
+            "-b",
+            "html",
+            ".",
+            "../../output/docs/html"
+          ],
+          "success_codes": [
+            0
+          ],
+          "env": {},
+          "cwd": "docs/source",
+          "allow_failure": false
+        }
+      ]
+    }
+  }
+}

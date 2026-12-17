@@ -1,0 +1,39 @@
+[env]  # every task; a task's own env still wins
+NUMBA_CACHE_DIR = { value = "{root}/.numba-cache", unless = { env.NUMBA_CACHE_DIR = true } }
+
+[tasks.lint]
+groups = ["lint"]
+options.check = { type = "flag", default = { env = "CI" }, help = "Check formatting instead of fixing it" }
+commands = [["ruff", "format", "--preview", { add = ["--check"], when = { opt.check = true }, else = ["."] }]]
+
+[tasks.test]
+package = "editable"
+matrix = { python = ["3.11", "3.12", "3.13", "3.14"] }
+default = { matrix.python = "3.11" }
+depends_on = [{ task = "lint", when = { env.CI = [false, ""] } }]  # CI unset or empty, as `check` reads it
+options.clear-cache = { type = "flag", help = "Delete the Numba cache first" }
+options.workers = { type = "int", default = [{ env = "TEST_WORKERS" }, 4], help = "pytest-xdist workers" }
+cpus = "{opt.workers}"
+commands = [
+  { argv = ["sh", "-c", "rm -rf \"$NUMBA_CACHE_DIR\""], when = { opt.clear-cache = true } },
+  ["pytest", "-n", "{cpus}", "{posargs}"],
+]
+
+[tasks.doctest]
+package = "editable"
+commands = [["pytest", "--doctest-modules", "{posargs}",
+             { add = ["src/dataeval", "docs/tests"], unless = { posargs = true } }]]
+
+[tasks.docs]
+default = false
+package = "editable"
+options.skip = { type = "flag", help = "Build without executing notebooks" }
+extras = ["{opt.device}", "opencv", { add = ["onnx"], when = { opt.device = "cpu" }, else = ["onnx-{opt.device}"] }]
+commands = [
+  { argv = ["bash", "docs/fetch-docs-cache.sh"], when = { opt.skip = false, env.DOCS_CACHE_RESTORED = [false, ""] } },
+  { argv = ["sphinx-build", "-b", "html", ".", "../../output/docs/html"], cwd = "docs/source", env = { NB_EXECUTION_MODE_OVERRIDE = { value = "off", when = { opt.skip = true } } } },
+]
+
+[tasks.docs.options.device]  # too long for one line in pyproject.toml (TOML 1.0)
+choices = ["cpu", "cu126", "cu130"]
+default = [{ env = "DATAEVAL_NOX_UV_EXTRAS_OVERRIDE" }, { file = ".cuda-version" }, "cpu"]

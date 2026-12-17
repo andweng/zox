@@ -1,0 +1,24 @@
+[tasks.lint]
+groups = ["lint"]
+commands = [["ruff", "check", "."], ["ruff", "format", "--check", "."]]
+
+[tasks.type]
+groups = ["type"]
+commands = [["mypy", "src"]]
+
+[tasks.test]
+package = "wheel"
+groups = ["test"]
+matrix = { python = ["3.12", "3.13", "3.14"] }
+commands = [["pytest", "-v", "{posargs}"]]
+
+[tasks.doctest]
+package = "editable"
+groups = ["test"]
+commands = [["pytest", "--doctest-modules", "src"]]
+
+[tasks.docs]
+package = "editable"
+groups = ["docs"]
+depends_on = ["doctest"]
+commands = [["pdoc", "-o", "build/docs", "showcase"]]

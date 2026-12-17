@@ -1,0 +1,27 @@
+[tasks.lint]
+groups = ["lint"]
+commands = [["ruff", "check", "."], ["ruff", "format", "--check", "."]]
+
+[tasks.tests]
+package = "wheel"
+groups = ["test"]
+matrix = { python = ["3.12", "3.13", "3.14"] }
+commands = [[
+  "pytest",
+  { add = ["--junitxml=junit-{matrix.python}.xml"], when = { env.CI = true } },
+  "{posargs}",
+  { add = ["tests"], unless = { posargs = true } },
+]]
+
+[tasks.compat]
+default = false
+package = "wheel"
+env_mode = "resolved"
+python = "3.12"
+packages = ["pytest", "numpy~={matrix.numpy}.0"]
+matrix = { numpy = ["1.26", "2.3"] }
+commands = [["pytest", "tests"]]
+
+[tasks.changelog]
+default = false
+commands = [["python", "scripts/check_changelog.py"]]

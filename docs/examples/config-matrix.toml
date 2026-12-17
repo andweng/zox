@@ -1,0 +1,8 @@
+[tasks.test]
+package = "editable"
+groups = ["test"]
+matrix = { python = ["3.12", "3.13", "3.14"], django = ["5.1", "5.2"] }
+exclude = [
+  { python = "3.14", django = "5.1" },
+]
+commands = [["pytest", "{posargs}"]]

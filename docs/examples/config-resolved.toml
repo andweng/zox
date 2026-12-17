@@ -1,0 +1,11 @@
+[tasks.lint]
+env_mode = "resolved"
+packages = ["ruff>=0.9"]
+commands = [["ruff", "check", "."]]
+
+[tasks.minimum]
+package = "editable"
+env_mode = "resolved"
+resolution = "lowest-direct"
+groups = ["test"]
+commands = [["pytest"]]

@@ -1,0 +1,68 @@
+# Builds and checks the docs site on every push and pull request. The deploy job publishes the site
+# to GitHub Pages from main, once the repository variable DEPLOY_DOCS is set to "true".
+name: docs
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.17"
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - name: Build
+        run: uvx zensical@0.1.6 build --strict
+      - name: Lint
+        # Every page; the internal notes and the demo projects aren't part of the site.
+        run: >-
+          uvx pymarkdownlnt@0.9.43 --config .pymarkdown.yaml scan -r
+          -e 'docs/superpowers/**' -e 'docs/tools/**' docs README.md
+      - name: Check examples, snippets and the reference
+        run: cargo test --lib --test docs
+      - name: Check links
+        # Other sites can be slow or rate-limit; this gates nothing until go-live.
+        continue-on-error: true
+        # The 404 page links from the site root, which a file:// check can't resolve.
+        run: >-
+          uvx linkchecker@10.6.0 --check-extern
+          --ignore-url='^https://(zox\.sh|github\.com/andweng/zox|raw\.githubusercontent\.com/andweng/zox|pypi\.org/project/zox|crates\.io/crates/zox)'
+          --ignore-url='/404\.html$' site/index.html
+
+  deploy:
+    needs: check
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_DOCS == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.17"
+      - run: uvx zensical@0.1.6 build --strict
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -1,0 +1,18 @@
+[tasks.test]
+package = "editable"
+groups = ["test"]
+options.workers = { type = "int", default = [{ env = "TEST_WORKERS" }, 4], help = "pytest-xdist workers" }
+options.slow = { type = "flag", help = "Run the slow tests too" }
+cpus = "{opt.workers}"
+commands = [["pytest", "-n", "{cpus}", { add = ["-m", "not slow"], unless = { opt.slow = true } }]]
+
+[tasks.docs]
+package = "editable"
+groups = ["docs"]
+extras = ["{opt.device}"]
+commands = [["sphinx-build", "docs", "docs/_build"]]
+
+[tasks.docs.options.device]
+choices = ["cpu", "cu126", "cu130"]
+default = [{ env = "DEVICE" }, { file = ".cuda-version" }, "cpu"]
+help = "The torch build to install"

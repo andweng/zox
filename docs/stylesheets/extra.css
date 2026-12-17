@@ -1,0 +1,21 @@
+/* The home page's hero: the logo beside the name and the pitch. */
+.hero {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+}
+.hero > p {
+  flex: none;
+  margin: 0;
+}
+.hero-logo {
+  width: 8rem;
+}
+.hero h1 {
+  margin-bottom: 0.5rem;
+}
+@media (max-width: 30em) {
+  .hero-logo {
+    width: 5rem;
+  }
+}

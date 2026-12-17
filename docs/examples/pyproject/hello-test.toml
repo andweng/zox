@@ -1,0 +1,5 @@
+[tool.zox.tasks.test]
+package = "wheel"
+groups = ["dev"]
+matrix = { python = ["3.12", "3.13", "3.14"] }
+commands = [["pytest", "{posargs}"]]

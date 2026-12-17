@@ -1,0 +1,10 @@
+{
+  "tasks": [
+    {
+      // …
+      "id": "test[python=3.12]",
+      "outcome": "failed",
+      "exit_code": 1
+    }
+  ]
+}

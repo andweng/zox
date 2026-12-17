@@ -1,0 +1,97 @@
+# The docs site, built with `uvx zensical@0.1.6 build --strict`. TOML 1.0: Zensical reads this
+# with Python's tomllib, so no inline table spans lines.
+
+[project]
+site_name = "zox"
+site_url = "https://zox.sh/"
+site_description = "A uv-native Python task runner that resolves its plan before running anything"
+repo_url = "https://github.com/andweng/zox"
+extra_javascript = ["js/motion.js"]
+extra_css = ["stylesheets/extra.css"]
+repo_name = "andweng/zox"
+# Pulled into pages with the snippets extension, or development notes: never pages of their own.
+exclude_docs = """
+superpowers/
+examples/
+snippets/
+tools/
+"""
+nav = [
+  "index.md",
+  "getting-started.md",
+  { "How-to guides" = [
+    "how-to/from-tox.md",
+    "how-to/from-nox.md",
+    "how-to/versions.md",
+    "how-to/installed-package.md",
+    "how-to/options.md",
+    "how-to/ci.md",
+  ] },
+  { "Reference" = ["reference/configuration.md", "reference/cli.md", "reference/files.md"] },
+  "concepts.md",
+  "why.md",
+  "changelog.md",
+]
+
+[project.theme]
+logo = "media/logo.png"
+favicon = "media/favicon.png"
+language = "en"
+features = [
+  "announce.dismiss",
+  "content.code.annotate",
+  "content.code.copy",
+  "content.code.select",
+  "content.footnote.tooltips",
+  "content.tabs.link",
+  "content.tooltips",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+toc.permalink = true
+pymdownx.betterem = {}
+pymdownx.details = {}
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.snippets.base_path = ["docs"]
+pymdownx.snippets.check_paths = true
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+pymdownx.tabbed.alternate_style = true
+pymdownx.tabbed.combine_header_slug = true

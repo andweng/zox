@@ -1,0 +1,15 @@
+flowchart LR
+  n0["zox-wheel[python=3.12]"]
+  n1["zox-wheel[python=3.13]"]
+  n2["zox-wheel[python=3.14]"]
+  n3["lint"]
+  n4["type"]
+  n5["test[python=3.12]"]
+  n6["test[python=3.13]"]
+  n7["test[python=3.14]"]
+  n8["doctest"]
+  n9["docs"]
+  n0 --> n5
+  n1 --> n6
+  n2 --> n7
+  n8 --> n9

@@ -1,0 +1,32 @@
+[tool.zox.tasks.lint]
+env_mode = "resolved"
+packages = ["ruff"]
+commands = [["ruff", "check", "."]]
+
+[tool.zox.tasks.test]
+package = "editable"
+env_mode = "resolved"
+cpus = "auto"
+matrix = { python = ["3.11", "3.12", "3.13", "3.13t"], django = ["4.2", "5.0"], resolution = ["highest", "lowest-direct"] }
+exclude = [
+  { python = "3.11", django = "5.0" },
+]
+groups = ["test"]
+packages = ["django~={matrix.django}.0"]
+depends_on = ["lint"]
+commands = [
+  { argv = ["pytest", "-n", "{cpus}", "{posargs}"], success_codes = [0, 5] }
+]
+
+[tool.zox.tasks.docs]
+default = false
+env_mode = "locked"
+groups = ["docs"]
+commands = [["sphinx-build", "docs", "docs/_build"]]
+
+[tool.zox.tasks.docs-serve]
+default = false
+interactive = true
+env_mode = "locked"
+groups = ["docs"]
+commands = [["sphinx-autobuild", "docs", "docs/_build"]]

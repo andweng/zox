@@ -1,0 +1,35 @@
+# Packages the zox binary as a Python wheel, so `uv tool install zox` and `uvx zox` work.
+
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "zox"
+dynamic = ["version"]
+description = "A uv-native Python task runner that resolves its plan before running anything"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = ["python", "uv", "tox", "nox", "task-runner"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python",
+  "Programming Language :: Rust",
+  "Topic :: Software Development :: Build Tools",
+  "Topic :: Software Development :: Testing",
+]
+
+[project.urls]
+Homepage = "https://zox.sh/"
+Documentation = "https://zox.sh/"
+Repository = "https://github.com/andweng/zox"
+Changelog = "https://zox.sh/changelog/"
+
+[tool.maturin]
+bindings = "bin"
+strip = true
