@@ -88,6 +88,8 @@ struct Pty {
     exited: Instant,
 }
 
+/// Whether the terminal echoes, read through the master: on macOS the slave stops answering once
+/// the session it controls ends.
 fn echo(fd: RawFd) -> bool {
     // SAFETY: termios is plain data, filled by tcgetattr from a terminal fd.
     let mut t: libc::termios = unsafe { std::mem::zeroed() };
@@ -179,7 +181,7 @@ fn pty(
         }
         let stalled = stall_end.is_some_and(|e| now < e);
         if stall_end.is_some() && !stalled && echo_stalled.is_none() {
-            echo_stalled = Some(echo(slave.as_raw_fd()));
+            echo_stalled = Some(echo(master.as_raw_fd()));
         }
         if !stalled {
             drain(&master, &mut out);
@@ -222,7 +224,7 @@ fn pty(
     Pty {
         snap: snap.unwrap_or_default(),
         status,
-        echo: echo(slave.as_raw_fd()),
+        echo: echo(master.as_raw_fd()),
         echo_stalled,
         out,
         cols,
