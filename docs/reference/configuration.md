@@ -301,6 +301,40 @@ Use an option's value with [`{opt.NAME}`](#placeholders), or test it in a
 [condition](#conditions). A bad value stops zox before anything runs, with an error that names the
 task, the option and where the value came from. Options don't change a task's ID.
 
+## Dev environment
+
+The `dev` table, `[tool.zox.dev]` in `pyproject.toml` or `[dev]` in `zox.toml`, tells `zox dev`
+how to build your working environment. Every key is optional, and each one works as it does in a
+task.
+
+`python`
+:   The Python to build with, often `"{opt.python}"`. zox then writes it to `.python-version`,
+    so `uv run` keeps the environment. Default: the one uv picks, from `.python-version` or
+    `requires-python`.
+
+`groups`
+:   Dependency groups to install. Leave it out to get uv's default groups (`dev`, or
+    `[tool.uv] default-groups`).
+
+`extras`
+:   Extras to install. Items may be [conditional](#conditions).
+
+`env_mode`
+:   `locked`, the default, fails if `uv.lock` is out of date; `frozen` installs from it as it is.
+    `zox dev` never changes `uv.lock`.
+
+`commands`
+:   [Commands](#commands) to run in the new environment once it's built, such as
+    `["pre-commit", "install"]`. They can't use `{posargs}`.
+
+`options`
+:   [Options](#options) that `zox dev` asks about, or takes as flags. `path` and `ask` are taken
+    by `zox dev`'s own flags.
+
+There is no key for where the environment goes: `zox dev` builds `.venv`, or the folder
+`UV_PROJECT_ENVIRONMENT` names, so `uv run` finds it. Pass `zox dev --path DIR` to build
+somewhere else once.
+
 ## Conditions
 
 A condition keeps or drops part of a task's config. `when` keeps it only if every key matches;

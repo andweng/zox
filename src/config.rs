@@ -33,6 +33,50 @@ struct Zox {
     env: BTreeMap<String, toml::Value>,
     #[serde(default)]
     tasks: IndexMap<String, toml::Value>,
+    dev: Option<toml::Value>,
+}
+
+/// `[dev]`: the keys of a task that `zox dev` uses. Read only to reject the rest, then read
+/// again as a `RawTask`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct RawDev {
+    python: Option<String>,
+    groups: Option<Vec<toml::Value>>,
+    #[serde(default)]
+    extras: Vec<toml::Value>,
+    #[serde(default)]
+    env_mode: DevMode,
+    #[serde(default)]
+    commands: Vec<toml::Value>,
+    #[serde(default)]
+    options: IndexMap<String, toml::Value>,
+}
+
+/// `[dev]`'s `env_mode`: a dev env is a project env, so never `resolved`.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+enum DevMode {
+    #[default]
+    Locked,
+    Frozen,
+}
+
+/// Option names `zox dev` keeps for its own flags.
+const DEV_RESERVED: [&str; 2] = ["path", "ask"];
+
+/// The dev env `zox dev` builds, resolved like a task.
+pub struct DevTask {
+    pub spec: TaskSpec,
+    /// `[dev]` names no `groups`, so uv installs its default groups.
+    pub uv_default_groups: bool,
+}
+
+/// `[dev]`, parsed as a family with no matrix and no posargs.
+struct Dev {
+    family: Family,
+    uv_default_groups: bool,
 }
 
 #[derive(Deserialize)]
@@ -229,6 +273,7 @@ pub struct Project {
     env: BTreeMap<String, Item>,
     families: IndexMap<String, Family>,
     cells: IndexMap<String, Cell>,
+    dev: Dev,
 }
 
 /// Parses a family's conditional fields. A task's elements may test its options, its matrix,
@@ -238,12 +283,13 @@ fn family(
     matrix: &IndexMap<String, Vec<String>>,
     header: String,
     line: usize,
+    posargs: bool,
 ) -> anyhow::Result<Family> {
     let options = decls(&raw.options)?;
     let task = Scope {
         options: Some(&options),
         matrix: Some(matrix),
-        posargs: true,
+        posargs,
     };
     let default = match &raw.default {
         toml::Value::Boolean(b) => b.then(Gate::default),
@@ -375,20 +421,23 @@ pub fn parse(root: &Path) -> anyhow::Result<Project> {
         matrix: None,
         posargs: false,
     };
+    let header = format!("{label}[{prefix}dev]");
+    let dev = dev(zox.dev).with_context(|| format!("in {header}"))?;
     let mut p = Project {
         root: root.to_path_buf(),
         file,
         env: env_items(&zox.env, &bare).with_context(|| format!("in {label}[{prefix}env]"))?,
         families: IndexMap::new(),
         cells: IndexMap::new(),
+        dev,
     };
     for (name, value) in zox.tasks {
         let header = format!("{label}[{prefix}tasks.{name}]");
         let raw: RawTask = value.try_into().with_context(|| format!("in {header}"))?;
         let line = header_line(&text, prefix, &name);
         let (matrix, all) = cells(&name, &raw).with_context(|| format!("in {header}"))?;
-        let fam =
-            family(raw, &matrix, header.clone(), line).with_context(|| format!("in {header}"))?;
+        let fam = family(raw, &matrix, header.clone(), line, true)
+            .with_context(|| format!("in {header}"))?;
         let family = name;
         for params in all {
             let id = cell_id(&family, &params);
@@ -410,6 +459,36 @@ pub fn parse(root: &Path) -> anyhow::Result<Project> {
             .with_context(|| format!("in {}", fam.header))?;
     }
     Ok(p)
+}
+
+/// Parses `[dev]`, or an empty one: a family with no matrix, an editable install, no posargs,
+/// and none of `zox dev`'s own flag names as an option.
+fn dev(v: Option<toml::Value>) -> anyhow::Result<Dev> {
+    let v = v.unwrap_or_else(|| toml::Value::Table(toml::Table::new()));
+    let only: RawDev = v.clone().try_into()?;
+    let mut raw: RawTask = v.try_into()?;
+    raw.package = PackageMode::Editable;
+    if let Some(n) = raw
+        .options
+        .keys()
+        .find(|n| DEV_RESERVED.contains(&n.as_str()))
+    {
+        bail!("option name {n:?} is zox dev's own flag; pick another name");
+    }
+    let family = family(raw, &IndexMap::new(), "[dev]".into(), 0, false)?;
+    for (i, cmd) in family.commands.iter().enumerate() {
+        let mut tokens = cmd
+            .argv
+            .iter()
+            .flat_map(|it| it.values.iter().chain(&it.otherwise));
+        if tokens.any(Template::is_posargs) {
+            bail!("zox dev takes no posargs: {{posargs}} in command {}", i + 1);
+        }
+    }
+    Ok(Dev {
+        family,
+        uv_default_groups: only.groups.is_none(),
+    })
 }
 
 /// Adds a wheel build node for each distinct (python request, prerequisites, sdist) among the
@@ -602,6 +681,30 @@ impl Project {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The options `[dev]` declares; none without a `[dev]` table.
+    pub fn dev_options(&self) -> &IndexMap<String, OptDecl> {
+        &self.dev.family.options
+    }
+
+    /// Resolves `[dev]`, given its resolved options, into the env `zox dev` builds.
+    pub fn dev_task(
+        &self,
+        options: BTreeMap<String, OptionValue>,
+        host: &Host,
+        seen: &mut InputProvenance,
+    ) -> anyhow::Result<DevTask> {
+        let cell = Cell {
+            id: "dev".into(),
+            family: "dev".into(),
+            params: BTreeMap::new(),
+        };
+        let spec = self.resolve(&cell, &self.dev.family, options, &[], host, seen)?;
+        Ok(DevTask {
+            spec,
+            uv_default_groups: self.dev.uv_default_groups,
+        })
     }
 
     /// Resolves one cell into its TaskSpec, given its resolved options. A root receives the
@@ -1413,6 +1516,73 @@ mod tests {
 
     /// Every name the config language accepts has an entry in its section of the reference.
     #[test]
+    fn dev_table_resolves_like_a_task() {
+        let dir = fixture(
+            "[tool.zox.dev]\npython = \"{opt.py}\"\ngroups = [\"dev\"]\n\
+             extras = [\"{opt.flavor}\", { add = [\"x\"], when = { opt.flavor = \"a\" } }]\n\
+             commands = [[\"echo\", \"{opt.flavor}\"]]\n\
+             options.py = { default = \"3.12\" }\n\
+             options.flavor = { choices = [\"a\", \"b\"], default = \"a\" }\n",
+            true,
+        );
+        let p = parse(dir.path()).unwrap();
+        let (host, mut seen) = (Host::current(), Default::default());
+        let opts = crate::options::resolve(
+            p.dev_options(),
+            &BTreeMap::new(),
+            dir.path(),
+            &host,
+            &mut seen,
+        )
+        .unwrap();
+        let d = p.dev_task(opts, &host, &mut seen).unwrap();
+        assert_eq!(d.spec.python.as_deref(), Some("3.12"));
+        assert_eq!(d.spec.env_spec.groups, ["dev"]);
+        assert_eq!(d.spec.env_spec.extras, ["a", "x"]);
+        assert_eq!(d.spec.commands[0].argv, ["echo", "a"]);
+        assert!(!d.uv_default_groups);
+        assert_eq!(d.spec.env_spec.mode, EnvMode::Locked);
+    }
+
+    #[test]
+    fn no_dev_table_keeps_uv_defaults() {
+        let dir = fixture("[tool.zox.tasks.t]\n", true);
+        let p = parse(dir.path()).unwrap();
+        assert!(p.dev_options().is_empty());
+        let d = p
+            .dev_task(BTreeMap::new(), &Host::current(), &mut Default::default())
+            .unwrap();
+        assert_eq!(d.spec.python, None);
+        assert!(d.spec.env_spec.extras.is_empty() && d.spec.commands.is_empty());
+        assert!(d.uv_default_groups);
+    }
+
+    #[test]
+    fn dev_rejects_task_only_keys() {
+        for bad in [
+            "matrix = { python = [\"3.12\"] }",
+            "depends_on = [\"t\"]",
+            "env_mode = \"resolved\"",
+            "packages = [\"x\"]",
+        ] {
+            let e = load_err(&format!("[tool.zox.dev]\n{bad}\n"));
+            assert!(e.contains("[tool.zox.dev]"), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn dev_rejects_posargs_and_reserved_names() {
+        let e = load_err("[tool.zox.dev]\ncommands = [[\"echo\", \"{posargs}\"]]\n");
+        assert!(e.contains("zox dev takes no posargs"), "{e}");
+        for n in ["path", "ask"] {
+            let e = load_err(&format!(
+                "[tool.zox.dev]\noptions.{n} = {{ default = \"x\" }}\n"
+            ));
+            assert!(e.contains(n), "{n}: {e}");
+        }
+    }
+
+    #[test]
     fn configuration_page_names_everything() {
         let page = include_str!("../docs/reference/configuration.md");
         let section = |h: &str| -> &str {
@@ -1459,6 +1629,10 @@ mod tests {
                 .concat(),
             ),
             ("Commands", fields::<RawCommand>()),
+            (
+                "Dev environment",
+                [fields::<RawDev>(), variants::<DevMode>()].concat(),
+            ),
             (
                 "Options",
                 [
