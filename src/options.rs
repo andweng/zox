@@ -122,7 +122,11 @@ fn source(kind: &Kind, v: &toml::Value) -> anyhow::Result<Source> {
     let raw: RawSource = v.clone().try_into()?;
     match (raw.env, raw.file) {
         (Some(name), None) => Ok(Source::Env(name)),
-        (None, Some(p)) if p.is_absolute() || p.components().any(|c| c == Component::ParentDir) => {
+        // Only plain names: no `..`, no root such as `/x`, and on Windows no drive such as `C:x`.
+        (None, Some(p))
+            if p.components()
+                .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) =>
+        {
             bail!("file {} must be a path inside the project", p.display())
         }
         (None, Some(p)) => Ok(Source::File(p)),

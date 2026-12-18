@@ -458,9 +458,13 @@ fn interpreter(venv: &Path) -> anyhow::Result<Interpreter> {
 /// or cancel.
 fn inventory(venv: &Path) -> anyhow::Result<Vec<String>> {
     let lib = venv.join("lib");
-    let mut out = Vec::new();
+    let mut libs = vec![lib.clone()]; // Windows: `Lib\site-packages`
     for dir in std::fs::read_dir(&lib).with_context(|| format!("cannot read {}", lib.display()))? {
-        let Ok(entries) = std::fs::read_dir(dir?.path().join("site-packages")) else {
+        libs.push(dir?.path()); // elsewhere: `lib/pythonX.Y/site-packages`
+    }
+    let mut out = Vec::new();
+    for dir in libs {
+        let Ok(entries) = std::fs::read_dir(dir.join("site-packages")) else {
             continue;
         };
         for entry in entries {

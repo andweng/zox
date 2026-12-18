@@ -248,6 +248,9 @@ async fn pump(stream: Option<impl AsyncRead + Unpin>, sink: &Sink, buf: &mut Vec
             Ok(_) => {
                 let keep = if buf.last() == Some(&b'\n') {
                     buf.pop();
+                    if buf.last() == Some(&b'\r') {
+                        buf.pop(); // a CRLF line end, as Windows programs write
+                    }
                     0
                 } else {
                     incomplete_utf8_tail(buf)
@@ -839,6 +842,15 @@ mod tests {
             &log[log.len() - 8..]
         );
         assert_eq!(log.matches('a').count(), MAX_LINE as usize - 1);
+    }
+
+    #[tokio::test]
+    async fn crlf_line_ends_become_lf() {
+        // Windows programs, Python's print among them, end lines with CRLF.
+        let dir = TempDir::new().unwrap();
+        let out: &[u8] = b"a\r\nprogress\rdone\r\nb\n";
+        pump(Some(out), &sink(&dir), &mut Vec::new()).await;
+        assert_eq!(log(&dir), "a\nprogress\rdone\nb\n");
     }
 
     #[test]
