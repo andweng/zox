@@ -1,4 +1,5 @@
 //! The live display on a pseudo-terminal, read back through a `vt100` screen.
+// The live display runs on a Unix pseudo-terminal here; tests/console.rs covers Windows.
 #![cfg(unix)]
 
 use std::num::NonZeroU16;

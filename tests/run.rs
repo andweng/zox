@@ -1,10 +1,11 @@
 //! `zox run` end to end, against the real `uv`.
-// ponytail: Unix-only until Task 3 makes these runs portable.
-#![cfg(unix)]
 
 use serde_json::Value;
+#[cfg(unix)]
 use std::collections::BTreeSet;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
@@ -12,7 +13,9 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 mod common;
-use common::{PYPROJECT, cache_entry, command, project, report, reports};
+#[cfg(unix)]
+use common::reports;
+use common::{PYPROJECT, cache_entry, command, project, report};
 
 fn zox(dir: &Path, args: &[&str]) -> Output {
     command(env!("CARGO_BIN_EXE_zox"))
@@ -37,7 +40,7 @@ fn builds_live_in_the_cache_not_the_project() {
     kept.sort();
     assert_eq!(kept, [".gitignore", "locks", "logs", "tree.lock"]);
     // Resolved, as zox resolves its cwd: macOS's temp dir is behind a symlink.
-    let real = std::fs::canonicalize(dir.path()).unwrap();
+    let real = zox::sys::real_path(dir.path()).unwrap();
     let entry = cache_entry(&real);
     assert_eq!(
         std::fs::read_to_string(entry.join("project")).unwrap(),
@@ -189,6 +192,35 @@ fn posargs_reach_command_unchanged() {
 }
 
 #[test]
+fn a_project_under_a_path_with_a_space_and_non_ascii_runs() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("Zoë demo");
+    std::fs::create_dir_all(root.join("src/demo")).unwrap();
+    std::fs::write(root.join("src/demo/__init__.py"), "").unwrap();
+    std::fs::write(
+        root.join("pyproject.toml"),
+        format!(
+            "{PYPROJECT}\n[tool.zox.tasks.w]\npackage = \"wheel\"\nenv_mode = \"resolved\"\n\
+             commands = [[\"python\", \"-c\", \"import demo\"]]\n"
+        ),
+    )
+    .unwrap();
+    let o = zox(&root, &["run", "w"]);
+    assert_eq!(code(&o), Some(0));
+    assert_eq!(outcome(&report(&root), "w"), "passed");
+}
+
+#[test]
+fn non_ascii_output_passes_and_reaches_the_log() {
+    let dir =
+        project("[tool.zox.tasks.t]\ncommands = [[\"python\", \"-c\", \"print('\\u2713 ok')\"]]\n");
+    let o = zox(dir.path(), &["run", "t"]);
+    assert_eq!(code(&o), Some(0));
+    let r = report(dir.path());
+    assert!(log(&r, "t").contains("✓ ok"), "{}", log(&r, "t"));
+}
+
+#[test]
 fn wheel_mode_imports_installed_package() {
     let dir = project(
         "[tool.zox.tasks.w]\npackage = \"wheel\"\nenv_mode = \"resolved\"\n\
@@ -331,12 +363,14 @@ fn start_sleeper(dir: &TempDir) -> (std::process::Child, i32) {
     panic!("sleeper never started");
 }
 
+#[cfg(unix)] // Sends Unix signals.
 /// Sends `signal` to `pid`; true if a process with that pid still exists.
 fn kill(pid: i32, signal: i32) -> bool {
     // SAFETY: a plain syscall on pids this test owns.
     unsafe { libc::kill(pid, signal) == 0 }
 }
 
+#[cfg(unix)] // Sends Unix signals.
 /// `signal` to zox cancels the run: exit 1 within the grace period, a report, no survivors.
 fn cancels_and_kills_group(signal: i32) {
     let dir = project(SLEEPER);
@@ -349,21 +383,25 @@ fn cancels_and_kills_group(signal: i32) {
     assert!(!kill(pid, 0), "sleeper {pid} survived");
 }
 
+#[cfg(unix)] // Sends Unix signals.
 #[test]
 fn sigint_cancels_and_kills_group() {
     cancels_and_kills_group(libc::SIGINT);
 }
 
+#[cfg(unix)] // Sends Unix signals.
 #[test]
 fn sigterm_cancels_and_kills_group() {
     cancels_and_kills_group(libc::SIGTERM);
 }
 
+#[cfg(unix)] // Sends Unix signals.
 #[test]
 fn sighup_cancels_and_kills_group() {
     cancels_and_kills_group(libc::SIGHUP);
 }
 
+#[cfg(unix)] // Sends Unix signals.
 #[test]
 fn second_signal_kills_without_grace() {
     let dir = project(
@@ -393,6 +431,18 @@ fn second_signal_kills_without_grace() {
     );
     assert_eq!(outcome(&report(dir.path()), "sleeper"), "cancelled");
     assert!(!kill(pid, 0), "sleeper {pid} survived");
+}
+
+#[cfg(windows)]
+#[test]
+fn killing_zox_ends_everything_it_started() {
+    let dir = project(SLEEPER);
+    let (mut child, pid) = start_sleeper(&dir);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    until(Duration::from_secs(2), "the sleeper to end", || {
+        !common::alive(pid as u32)
+    });
 }
 
 #[test]
@@ -440,6 +490,7 @@ fn cpus_placeholder_dispatched() {
     assert!(out.contains(&format!("cpus={pool}\n")), "{out}");
 }
 
+#[cfg(unix)] // Sends Unix signals.
 #[test]
 fn unread_stdout_does_not_block_cancellation() {
     let dir = project(
@@ -478,6 +529,7 @@ fn unread_stdout_does_not_block_cancellation() {
     assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "noisy {pid} survived");
 }
 
+#[cfg(unix)] // Fakes uv with a shell script.
 #[test]
 fn uv_failures_keep_their_exit_code() {
     let dir = project(
@@ -518,6 +570,7 @@ fn uv_failures_keep_their_exit_code() {
     assert_eq!(outcome(&r, "w"), "blocked");
 }
 
+#[cfg(unix)] // Sends Unix signals.
 #[test]
 fn ctrl_c_stops_a_calling_shell_script() {
     let dir = project(SLEEPER);
@@ -546,6 +599,7 @@ fn ctrl_c_stops_a_calling_shell_script() {
     assert_eq!(status.signal(), Some(libc::SIGINT));
 }
 
+#[cfg(unix)] // Sends Unix signals.
 #[test]
 fn one_signal_during_fail_fast_keeps_the_grace_period() {
     let dir = project(
@@ -623,11 +677,12 @@ fn run_from_a_subdirectory_uses_the_root() {
     let o = zox(&dir.path().join("src/demo"), &["run", "top", "sub"]);
     assert_eq!(code(&o), Some(0));
     let r = report(dir.path());
-    let root = dir.path().canonicalize().unwrap();
+    let root = zox::sys::real_path(dir.path()).unwrap();
     assert!(log(&r, "top").contains(&format!("cwd={}\n", root.display())));
     assert!(log(&r, "sub").contains(&format!("cwd={}\n", root.join("src").display())));
 }
 
+#[cfg(unix)] // Sends Unix signals.
 #[test]
 fn a_signal_while_output_drains_is_not_lost() {
     let dir = project(
@@ -770,6 +825,7 @@ fn a_log_that_cannot_be_written_fails_the_task() {
     assert_eq!(stdout.matches(&"x".repeat(99)).count(), 2000);
 }
 
+#[cfg(unix)] // Fakes uv with a shell script.
 /// A `uv` that logs each call (`start|end <pid> <secs> <subcommand>`) to `<dir>/uv-calls.log`,
 /// one second before its work, so a test can tell which calls ran at the same time. Probes
 /// (`--version`, `cache dir`) pass straight through.
@@ -795,6 +851,7 @@ fn logging_uv(dir: &Path) -> PathBuf {
     bin
 }
 
+#[cfg(unix)] // Fakes uv with a shell script.
 /// `logging_uv`'s calls as (subcommand, start, end).
 fn uv_calls(dir: &Path) -> Vec<(String, f64, f64)> {
     let mut open = std::collections::HashMap::new();
@@ -815,10 +872,12 @@ fn uv_calls(dir: &Path) -> Vec<(String, f64, f64)> {
     calls
 }
 
+#[cfg(unix)] // Fakes uv with a shell script.
 fn overlap(a: &(String, f64, f64), b: &(String, f64, f64)) -> bool {
     a.1 < b.2 && b.1 < a.2
 }
 
+#[cfg(unix)] // Fakes uv with a shell script.
 #[test]
 fn uv_calls_show_as_uv_not_its_path() {
     // Where uv is installed tells no one reading a log anything, and it puts a home directory
@@ -835,6 +894,7 @@ fn uv_calls_show_as_uv_not_its_path() {
     assert!(!log.contains(uv.to_str().unwrap()), "{log}");
 }
 
+#[cfg(unix)] // Fakes uv with a shell script.
 fn zox_with_uv(dir: &Path, uv: &Path, args: &[&str]) -> Output {
     command(env!("CARGO_BIN_EXE_zox"))
         .args(args)
@@ -844,6 +904,7 @@ fn zox_with_uv(dir: &Path, uv: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
+#[cfg(unix)] // Fakes uv with a shell script.
 #[test]
 fn provisioning_runs_in_parallel() {
     let dir = project(
@@ -863,6 +924,7 @@ fn provisioning_runs_in_parallel() {
     );
 }
 
+#[cfg(unix)] // Fakes uv with a shell script.
 #[test]
 fn a_wheel_build_never_overlaps_provisioning() {
     // Editable installs run the project's build backend, as `uv build` does; only uv's own
@@ -893,6 +955,7 @@ fn a_wheel_build_never_overlaps_provisioning() {
     assert!(!stdout.contains("waiting for another zox"), "{stdout}");
 }
 
+#[cfg(unix)] // Fakes uv with a shell script.
 #[test]
 fn a_wheel_build_goes_before_provisioning_dispatched_with_it() {
     // With the build first, the task that installs its wheel provisions alongside the others
@@ -912,6 +975,7 @@ fn a_wheel_build_goes_before_provisioning_dispatched_with_it() {
     assert_eq!(calls[0].0, "build", "{calls:?}");
 }
 
+#[cfg(unix)] // Fakes uv with a shell script.
 #[test]
 fn without_uv_cache_editable_provisioning_takes_turns() {
     // uv serializes concurrent editable builds of one tree only through its cache: with the
@@ -943,6 +1007,7 @@ fn without_uv_cache_editable_provisioning_takes_turns() {
     assert!(stdout.contains("uv's cache is off"), "{stdout}");
 }
 
+#[cfg(unix)] // Fakes uv with a shell script.
 #[test]
 fn concurrent_runs_take_turns_provisioning() {
     // Two runs may use different uv caches, which do not coordinate their builds of this tree,
@@ -978,6 +1043,7 @@ fn concurrent_runs_take_turns_provisioning() {
     }
 }
 
+#[cfg(unix)] // Fakes uv with a shell script.
 #[test]
 fn a_signal_during_the_cache_probe_stops_the_run() {
     let dir = project(
@@ -1026,6 +1092,7 @@ fn a_signal_during_the_cache_probe_stops_the_run() {
     assert!(!alive, "the probe's helper {helper} outlived zox");
 }
 
+#[cfg(unix)] // Fakes uv with a shell script.
 #[test]
 fn a_cache_probe_that_leaves_a_helper_does_not_hold_up_the_run() {
     let dir = project(
@@ -1073,6 +1140,7 @@ fn a_cache_probe_that_leaves_a_helper_does_not_hold_up_the_run() {
     assert!(alive.is_empty(), "helpers {alive:?} outlived the probe");
 }
 
+#[cfg(unix)] // Uses Unix permissions.
 #[test]
 fn manifests_are_kept_under_their_env_id() {
     let tasks = |mode: &str| {

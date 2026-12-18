@@ -282,7 +282,7 @@ pub async fn run(p: &Proc, sink: &Sink, cancel: watch::Receiver<Stop>) -> Exit {
 }
 
 async fn run_section(p: &Proc, sink: &Sink, mut cancel: watch::Receiver<Stop>) -> Exit {
-    if *cancel.borrow() > Stop::Run {
+    if *cancel.borrow() > Stop::Run || sys::interrupted() {
         return Exit::Cancelled;
     }
     match p.shown_as {
@@ -381,17 +381,14 @@ async fn run_section(p: &Proc, sink: &Sink, mut cancel: watch::Receiver<Stop>) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(unix)]
     use crate::output::Printer;
-    #[cfg(unix)]
     use std::sync::{Arc, Mutex};
     use tempfile::TempDir;
-    #[cfg(unix)]
     use tokio::sync::watch;
     #[cfg(unix)]
-    use tokio::time::{Instant, sleep, timeout};
+    use tokio::time::timeout;
+    use tokio::time::{Instant, sleep};
 
-    #[cfg(unix)]
     fn sink(dir: &TempDir) -> Sink {
         let log = std::fs::File::create(dir.path().join("t.log")).unwrap();
         Sink {
@@ -402,7 +399,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     fn log(dir: &TempDir) -> String {
         std::fs::read_to_string(dir.path().join("t.log")).unwrap()
     }
@@ -418,7 +414,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     fn never() -> watch::Receiver<Stop> {
         watch::channel(Stop::Run).1
     }
@@ -473,7 +468,88 @@ mod tests {
         unsafe { libc::kill(pid, 0) == 0 }
     }
 
-    #[cfg(unix)]
+    #[cfg(windows)]
+    fn alive(pid: i32) -> bool {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        // SAFETY: plain calls on a handle opened and closed here.
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid as u32);
+            if h.is_null() {
+                return false;
+            }
+            let mut code = 0;
+            let ok = GetExitCodeProcess(h, &mut code) != 0;
+            CloseHandle(h);
+            ok && code == STILL_ACTIVE as u32
+        }
+    }
+
+    #[cfg(windows)]
+    fn py(dir: &TempDir, code: &str) -> Proc {
+        Proc {
+            argv: vec!["python".into(), "-c".into(), code.into()],
+            shown_as: None,
+            env: host_env(),
+            cwd: dir.path().to_path_buf(),
+            interactive: false,
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn leftovers_end_with_the_command() {
+        let dir = TempDir::new().unwrap();
+        let code = "import subprocess, sys; \
+            p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); \
+            open('pid', 'w').write(str(p.pid))";
+        let start = Instant::now();
+        let exit = run(&py(&dir, code), &sink(&dir), never()).await;
+        assert_eq!(exit, Exit::Code(0), "{}", log(&dir));
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            start.elapsed()
+        );
+        assert!(gone(pid_from(&dir.path().join("pid")).await).await);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_cancel_without_ctrl_c_ends_the_job_at_once() {
+        let dir = TempDir::new().unwrap();
+        let p = py(
+            &dir,
+            "import os, time; open('pid', 'w').write(str(os.getpid())); time.sleep(60)",
+        );
+        let (tx, rx) = watch::channel(Stop::Run);
+        let sink = sink(&dir);
+        let trigger = async {
+            let pid = pid_from(&dir.path().join("pid")).await;
+            tx.send(Stop::Cancel).unwrap();
+            (pid, Instant::now())
+        };
+        let (exit, (pid, sent)) = tokio::join!(run(&p, &sink, rx), trigger);
+        assert_eq!(exit, Exit::Cancelled);
+        assert!(
+            sent.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            sent.elapsed()
+        );
+        assert!(gone(pid).await);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_ctrl_c_exit_counts_as_cancelled() {
+        use std::os::windows::process::ExitStatusExt;
+        let status = std::process::ExitStatus::from_raw;
+        assert_eq!(sys::exit_of(status(0xC000_013A), false), Exit::Cancelled);
+        assert_eq!(sys::exit_of(status(3), false), Exit::Code(3));
+    }
+
     async fn pid_from(file: &Path) -> i32 {
         for _ in 0..500 {
             if let Some(pid) = std::fs::read_to_string(file)
@@ -487,7 +563,6 @@ mod tests {
         panic!("no pid in {}", file.display());
     }
 
-    #[cfg(unix)]
     async fn gone(pid: i32) -> bool {
         for _ in 0..200 {
             if !alive(pid) {

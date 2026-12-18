@@ -37,7 +37,7 @@ fn text(o: &Output) -> String {
 }
 
 fn real(p: &Path) -> PathBuf {
-    std::fs::canonicalize(p).unwrap()
+    zox::sys::real_path(p).unwrap()
 }
 
 /// The projects that have an entry in `cache`.

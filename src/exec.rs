@@ -303,6 +303,11 @@ fn command_env(
     for (k, v) in t.env.iter().chain(&cmd.env) {
         env.insert(sys::env_name(k).into_owned(), template::dispatch(v, cpus)?);
     }
+    if cfg!(windows) {
+        // Python writes to a pipe in the ANSI code page otherwise, which can't spell `✓`.
+        env.entry("PYTHONIOENCODING".into())
+            .or_insert_with(|| "utf-8".into());
+    }
     if color {
         for k in ["FORCE_COLOR", "CLICOLOR_FORCE", "PY_COLORS"] {
             env.entry(k.into()).or_insert_with(|| "1".into());

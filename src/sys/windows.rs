@@ -1,20 +1,41 @@
 //! Windows: jobs and console control events, the console, `PATHEXT`, and file IDs.
 
 use super::StopCause;
-use crate::proc::{Exit, Stop};
+use crate::proc::{Exit, GRACE, Stop};
+use anyhow::Context;
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
+use std::io;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::process::{Child, Command};
+use tokio::signal::windows::{CtrlBreak, CtrlC, ctrl_break, ctrl_c};
 use tokio::sync::watch;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     GetFileInformationByHandle,
 };
+use windows_sys::Win32::System::Console::{
+    CTRL_BREAK_EVENT, CTRL_C_EVENT, GetConsoleWindow, SetConsoleCtrlHandler,
+};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+};
+use windows_sys::Win32::System::Threading::{
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
+    TerminateProcess,
+};
+use windows_sys::core::BOOL;
 
 /// A command's job: everything the command starts runs in it, and closing it ends them all.
 pub struct Tree(HANDLE);
@@ -25,7 +46,46 @@ unsafe impl Send for Tree {}
 unsafe impl Sync for Tree {}
 
 impl Tree {
-    /// Torn down: closing the job ends whatever is left in it, which is nothing by now.
+    /// A new job that ends its processes once its last handle closes.
+    fn new() -> io::Result<Tree> {
+        // SAFETY: an unnamed job with default security, owned by the `Tree` from here on.
+        let tree = Tree(unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) });
+        if tree.0.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a plain struct of integers, for which zero is valid.
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: the job is open and `limits` is the struct this class takes, at its size.
+        check(unsafe {
+            SetInformationJobObject(
+                tree.0,
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                std::mem::size_of_val(&limits) as u32,
+            )
+        })?;
+        Ok(tree)
+    }
+
+    /// How many processes in the job are still running.
+    fn active(&self) -> u32 {
+        // SAFETY: a plain struct of integers, for which zero is valid.
+        let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: the job is open and `info` is the struct this class fills, at its size.
+        let ok = unsafe {
+            QueryInformationJobObject(
+                self.0,
+                JobObjectBasicAccountingInformation,
+                (&raw mut info).cast(),
+                std::mem::size_of_val(&info) as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 { 0 } else { info.ActiveProcesses }
+    }
+
+    /// Torn down: closing the job ends whatever is left in it.
     pub fn done(self) {}
 }
 
@@ -36,63 +96,179 @@ impl Drop for Tree {
     }
 }
 
+fn check(ok: BOOL) -> io::Result<()> {
+    match ok {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
+/// The exit code of a console program ended by Ctrl+C or Ctrl+Break.
+const STATUS_CONTROL_C_EXIT: u32 = 0xC000_013A;
+
+/// Set once a Ctrl+C or Ctrl+Break reaches zox's console, and so every command on it.
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
 /// Windows has no Ctrl+Z: nothing to stop.
 pub fn suspend() {}
 
-pub fn isolate(_cmd: &mut Command, _interactive: bool) {
-    todo!("jobs")
+/// Starts the command suspended, so `adopt` can put it in a job before it starts anything, and
+/// without a console window of its own when zox has none to share.
+pub fn isolate(cmd: &mut Command, _interactive: bool) {
+    // SAFETY: no preconditions.
+    let windowless = unsafe { GetConsoleWindow() }.is_null();
+    cmd.creation_flags(CREATE_SUSPENDED | if windowless { CREATE_NO_WINDOW } else { 0 });
 }
 
-pub fn adopt(_child: &Child, _interactive: bool) -> std::io::Result<Option<Tree>> {
-    todo!("jobs")
+/// Puts the suspended `child` in a new job and starts it. On failure the child is ended.
+pub fn adopt(child: &Child, _interactive: bool) -> io::Result<Option<Tree>> {
+    let Some(process) = child.raw_handle() else {
+        return Err(io::Error::other("the command ended before it started"));
+    };
+    let process = process as HANDLE;
+    let started = Tree::new().and_then(|tree| {
+        // SAFETY: the job and the child's process handle are open.
+        check(unsafe { AssignProcessToJobObject(tree.0, process) })?;
+        resume(child.id().unwrap_or(0))?;
+        Ok(tree)
+    });
+    if started.is_err() {
+        // SAFETY: the child's process handle is open.
+        unsafe { TerminateProcess(process, 1) };
+    }
+    started.map(Some)
 }
 
+/// Resumes the only thread of `pid`, which was started suspended.
+/// `ponytail:` snapshots every thread on the machine per command; `NtResumeProcess` if that ever
+/// shows up in a profile.
+fn resume(pid: u32) -> io::Result<()> {
+    // SAFETY: the snapshot is closed on every path, and `entry` carries its own size.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let mut entry: THREADENTRY32 = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+        let mut more = Thread32First(snapshot, &mut entry) != 0;
+        let mut resumed = Err(io::Error::other("cannot find the command's thread"));
+        while more {
+            if entry.th32OwnerProcessID == pid {
+                let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
+                resumed = if thread.is_null() {
+                    Err(io::Error::last_os_error())
+                } else {
+                    let count = ResumeThread(thread);
+                    let e = io::Error::last_os_error();
+                    CloseHandle(thread);
+                    if count == u32::MAX { Err(e) } else { Ok(()) }
+                };
+                break;
+            }
+            more = Thread32Next(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+        resumed
+    }
+}
+
+/// Tears a command down once its leader has `exited` or the run was cancelled: the job is ended
+/// at once, except after a console Ctrl+C, which every command got too. Then they get GRACE to
+/// exit on their own, unless `stop` reaches `Kill`.
 pub async fn teardown(
-    _tree: Option<&Tree>,
-    _child: &mut Child,
-    _stop: &watch::Receiver<Stop>,
-    _exited: bool,
+    tree: Option<&Tree>,
+    child: &mut Child,
+    stop: &watch::Receiver<Stop>,
+    exited: bool,
 ) {
-    todo!("jobs")
+    let Some(t) = tree else {
+        return;
+    };
+    if !exited && interrupted() {
+        let deadline = tokio::time::Instant::now() + GRACE;
+        while tokio::time::Instant::now() < deadline
+            && *stop.borrow() < Stop::Kill
+            && t.active() > 0
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    // SAFETY: the job handle is open.
+    unsafe { TerminateJobObject(t.0, 1) };
+    let _ = child.wait().await;
 }
 
 /// Windows passes the program as found; there is no separate `argv[0]` to set.
 pub fn set_arg0(_cmd: &mut Command, _arg0: &str) {}
 
-pub fn exit_of(_status: std::process::ExitStatus, _interactive: bool) -> Exit {
-    todo!("exit codes")
+/// How a command ended. One that ended by Ctrl+C, or failed after one, was cancelled.
+pub fn exit_of(status: std::process::ExitStatus, _interactive: bool) -> Exit {
+    let code = status.code().unwrap_or(1);
+    if code as u32 == STATUS_CONTROL_C_EXIT || (interrupted() && code != 0) {
+        Exit::Cancelled
+    } else {
+        Exit::Code(code)
+    }
 }
 
+/// Whether a console Ctrl+C or Ctrl+Break has already reached the commands themselves.
 pub fn interrupted() -> bool {
-    todo!("console control events")
+    INTERRUPTED.load(Ordering::Relaxed)
 }
 
-pub struct Signals;
+/// Marks that a Ctrl+C or Ctrl+Break reached the console, then lets tokio's handler see it too.
+unsafe extern "system" fn mark(event: u32) -> BOOL {
+    if event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT {
+        INTERRUPTED.store(true, Ordering::Relaxed);
+    }
+    0
+}
+
+/// Ctrl+C and Ctrl+Break: each asks the run to stop. Closing the console ends zox by Windows'
+/// default handler, and every job with it.
+pub struct Signals(CtrlC, CtrlBreak);
 
 impl Signals {
     pub fn new() -> anyhow::Result<Signals> {
-        todo!("console control events")
+        let signals = Signals(
+            ctrl_c().context("cannot listen for Ctrl+C")?,
+            ctrl_break().context("cannot listen for Ctrl+Break")?,
+        );
+        // Handlers run last added first: `mark` sees each event before tokio's handler does.
+        static MARK: std::sync::Once = std::sync::Once::new();
+        // SAFETY: `mark` only stores to an atomic.
+        MARK.call_once(|| unsafe {
+            SetConsoleCtrlHandler(Some(mark), 1);
+        });
+        Ok(signals)
     }
 
+    /// The next stop event.
     pub async fn recv(&mut self) -> StopCause {
-        todo!("console control events")
+        tokio::select! {
+            _ = self.0.recv() => StopCause::Interrupt,
+            _ = self.1.recv() => StopCause::Break,
+        }
     }
 }
 
+/// Windows has no Ctrl+Z: none ever comes.
 pub struct CtrlZ;
 
 impl CtrlZ {
     pub fn new() -> anyhow::Result<CtrlZ> {
-        todo!("console control events")
+        Ok(CtrlZ)
     }
 
     pub async fn recv(&mut self) -> Option<()> {
-        todo!("console control events")
+        std::future::pending().await
     }
 }
 
+/// Ends zox the way Ctrl+C ends a console program, so a calling script sees it was stopped.
 pub fn end_by(_cause: StopCause) -> ! {
-    todo!("exit codes")
+    std::process::exit(STATUS_CONTROL_C_EXIT as i32)
 }
 
 pub fn stdout_tty() -> bool {
