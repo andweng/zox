@@ -189,6 +189,9 @@ minor release, so a script that reads them should check `version` first.
 ## Environment variables
 
 zox passes your environment to every task command unchanged, apart from the variables below.
+On Windows, where variable names ignore case, zox passes every name in upper case: a task sees
+`PATH` and `PROGRAMFILES`, not `Path` and `ProgramFiles`. Windows programs don't notice, but a
+Git Bash script must spell the name in upper case, as `$PROGRAMFILES`.
 
 ### Variables zox reads
 
