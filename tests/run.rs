@@ -15,7 +15,7 @@ use tempfile::TempDir;
 mod common;
 #[cfg(unix)]
 use common::reports;
-use common::{PYPROJECT, cache_entry, command, project, report};
+use common::{LOGS, PYPROJECT, cache_entry, command, project, report};
 
 fn zox(dir: &Path, args: &[&str]) -> Output {
     command(env!("CARGO_BIN_EXE_zox"))
@@ -47,7 +47,13 @@ fn builds_live_in_the_cache_not_the_project() {
         real.to_str().unwrap()
     );
     let slug = zox::ir::slug("t");
-    assert!(entry.join("envs").join(&slug).join("bin/python").exists());
+    let python = if cfg!(windows) {
+        "python.exe"
+    } else {
+        "python"
+    };
+    let bin = entry.join("envs").join(&slug).join(zox::sys::VENV_BIN);
+    assert!(bin.join(python).exists());
     assert_eq!(
         std::fs::read_dir(entry.join("manifests")).unwrap().count(),
         1
@@ -131,7 +137,10 @@ fn run_passes_and_writes_report() {
         "{stdout}"
     );
     // Relative to the current directory, which holds it.
-    assert!(stdout.contains("\nReport:     .zox/logs/"), "{stdout}");
+    assert!(
+        stdout.contains(&format!("\nReport:     {LOGS}")),
+        "{stdout}"
+    );
     assert!(stdout.contains("\n✓ ok        passed "), "{stdout}");
     // Each task's end stands out from its output: a glyph, then the outcome and time.
     let ok = stdout
@@ -162,9 +171,10 @@ fn failure_blocks_dependents_exit_1() {
         assert!(line.is_some(), "{id}: {stdout}");
     }
     // The end table, as on a terminal.
+    let log = format!("            └─ log: {LOGS}");
     for row in [
         "✗ fail      failed (exit 3)",
-        "            └─ log: .zox/logs/",
+        log.as_str(),
         "⊘ after     blocked (by fail)",
         "⊘ last      blocked (by fail)",
     ] {
@@ -794,6 +804,7 @@ commands = [["python", "-c", "import demo"]]
     assert_eq!(wait(&mut run, Duration::from_secs(60)).code(), Some(0));
 }
 
+#[cfg(unix)] // Uses ulimit and ignores a Unix signal.
 #[test]
 fn a_log_that_cannot_be_written_fails_the_task() {
     let dir = project(

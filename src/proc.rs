@@ -871,9 +871,13 @@ mod tests {
         std::fs::write(dir.path().join("tool.cmd"), "@echo off\n").unwrap();
         std::fs::write(dir.path().join("other.exe"), "").unwrap();
         let path = Some(dir.path().as_os_str());
-        let found = |n: &str| which(Path::new(n), path, dir.path());
-        assert_eq!(found("tool"), Some(dir.path().join("tool.cmd")));
-        assert_eq!(found("other.exe"), Some(dir.path().join("other.exe")));
+        // Case aside: the extension comes back as PATHEXT spells it, such as `.CMD`.
+        let found = |n: &str| {
+            which(Path::new(n), path, dir.path()).map(|p| p.display().to_string().to_lowercase())
+        };
+        let want = |n: &str| Some(dir.path().join(n).display().to_string().to_lowercase());
+        assert_eq!(found("tool"), want("tool.cmd"));
+        assert_eq!(found("other.exe"), want("other.exe"));
         assert_eq!(found("missing"), None);
     }
 

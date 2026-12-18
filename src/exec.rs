@@ -820,15 +820,18 @@ mod tests {
     }
     #[test]
     fn paths_are_shown_from_where_zox_was_run() {
-        let (root, log) = (Path::new("/r"), Path::new("/r/.zox/logs/1/a.log"));
-        assert_eq!(as_shown(log, root, root), ".zox/logs/1/a.log");
+        let top = Path::new(if cfg!(windows) { r"C:\" } else { "/" });
+        let (root, logs) = (top.join("r"), [".zox", "logs", "1", "a.log"]);
+        let log = logs.iter().fold(root.clone(), |p, part| p.join(part));
+        let sep = std::path::MAIN_SEPARATOR_STR;
+        assert_eq!(as_shown(&log, &root, &root), logs.join(sep));
         assert_eq!(
-            as_shown(log, root, Path::new("/r/src/demo")),
-            "../../.zox/logs/1/a.log"
+            as_shown(&log, &root, &root.join("src").join("demo")),
+            format!("..{sep}..{sep}{}", logs.join(sep))
         );
         assert_eq!(
-            as_shown(log, root, Path::new("/elsewhere")),
-            "/r/.zox/logs/1/a.log"
+            as_shown(&log, &root, &top.join("elsewhere")),
+            log.display().to_string()
         );
     }
 

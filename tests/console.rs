@@ -12,7 +12,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
-use windows_sys::Win32::System::Console::{COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON};
+use windows_sys::Win32::System::Console::{
+    COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, SetConsoleCtrlHandler,
+};
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
@@ -23,7 +25,7 @@ use windows_sys::Win32::System::Threading::{
 
 #[allow(dead_code)]
 mod common;
-use common::{alive, project, report};
+use common::{LOGS, alive, project, report};
 
 /// The exit code of a console program ended by Ctrl+C.
 const CTRL_C_EXIT: u32 = 0xC000_013A;
@@ -136,6 +138,9 @@ fn console(dir: &Path, args: &[&str], cols: i16, rows: i16) -> Console {
         let env = environment();
         let cwd = wide(dir.as_os_str());
         let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
+        // A child inherits "ignore Ctrl+C" from its parent, and SSH and CI runners start tests
+        // with it set; a terminal starts zox with it clear.
+        SetConsoleCtrlHandler(None, 0);
         let ok = CreateProcessW(
             std::ptr::null(),
             line.as_mut_ptr(),
@@ -170,6 +175,13 @@ impl Console {
 
     /// zox's exit code, once it has exited within `limit` and all it drew has been read.
     fn wait(&mut self, limit: Duration) -> u32 {
+        let code = self.exited(limit);
+        self.close();
+        code
+    }
+
+    /// zox's exit code, once it has exited within `limit`, with the console still open.
+    fn exited(&self, limit: Duration) -> u32 {
         // SAFETY: the process handle is open until `Console` drops.
         let waited = unsafe { WaitForSingleObject(self.process, limit.as_millis() as u32) };
         assert_eq!(
@@ -181,7 +193,6 @@ impl Console {
         let mut code = 0;
         // SAFETY: as above.
         assert_ne!(unsafe { GetExitCodeProcess(self.process, &mut code) }, 0);
-        self.close();
         code
     }
 
@@ -281,14 +292,14 @@ fn a_run_in_a_console_draws_and_ends_with_the_closing_line() {
     assert_eq!(c.wait(Duration::from_secs(120)), 0, "{}", c.text());
     let (lines, last) = c.end();
     // The end table last; the pass printed no line of its own above it.
-    let rule = "─".repeat(79);
+    let (rule, saved) = ("─".repeat(79), format!("Report:     {LOGS}"));
     let table = [
         "",
         rule.as_str(),
         "✓ ok        passed",
         "",
         "Summary:    1 passed (total 0:0",
-        "Report:     .zox/logs/",
+        saved.as_str(),
     ];
     for (l, want) in lines[last + 1 - table.len()..=last].iter().zip(table) {
         assert!(l.starts_with(want), "{l:?} is not {want:?}: {lines:#?}");
@@ -369,9 +380,10 @@ fn nothing_started_is_left_after_ctrl_c() {
 subprocess.Popen([sys.executable, "-c", "import os, signal, time; signal.signal(signal.SIGINT, signal.SIG_IGN); open('pid', 'w').write(str(os.getpid())); time.sleep(60)"])
 time.sleep(60)"#;
     let dir = project(&py("parent", script));
-    let mut c = console(dir.path(), &["run", "parent"], 80, 30);
+    let c = console(dir.path(), &["run", "parent"], 80, 30);
     let grandchild = c.pid_in(&dir.path().join("pid"));
     c.type_keys(b"\x03");
-    c.wait(zox::proc::GRACE + Duration::from_secs(5));
+    c.exited(zox::proc::GRACE + Duration::from_secs(5));
+    // Before the console closes: closing it ends whatever is still attached, job or no job.
     assert!(gone(grandchild), "{grandchild} outlived zox");
 }

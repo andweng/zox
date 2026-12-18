@@ -24,6 +24,14 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     c
 }
 
+/// `.zox/logs/` as zox shows it, with the platform's separator.
+#[allow(dead_code)] // The Unix-only `tui` tests spell it out.
+pub const LOGS: &str = if cfg!(windows) {
+    ".zox\\logs\\"
+} else {
+    ".zox/logs/"
+};
+
 /// The cache directory every test's zox uses, relative to its current directory.
 pub const CACHE: &str = "zox-cache";
 

@@ -70,7 +70,11 @@ fn cache_list_shows_projects_sizes_and_missing() {
     let out = String::from_utf8(o.stdout).unwrap();
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 3, "{out}");
-    let shown = |p: &Path| format!("~/{}", p.file_name().unwrap().to_str().unwrap());
+    // Windows has no `~`: zox shows the whole path there.
+    let shown = |p: &Path| match cfg!(windows) {
+        true => p.display().to_string(),
+        false => format!("~/{}", p.file_name().unwrap().to_str().unwrap()),
+    };
     let a_line = lines
         .iter()
         .find(|l| l.starts_with(&shown(&a_path)))

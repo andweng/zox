@@ -908,6 +908,14 @@ mod provision_tests {
     use tempfile::TempDir;
     use tokio::sync::watch;
 
+    /// `p` as a `file:` URL, as uv records it: `file:///C:/x` on Windows.
+    fn file_url(p: &Path) -> String {
+        match cfg!(windows) {
+            true => format!("file:///{}", p.display().to_string().replace('\\', "/")),
+            false => format!("file://{}", p.display()),
+        }
+    }
+
     const PYPROJECT: &str = r#"[project]
 name = "demo"
 version = "1.0"
@@ -1200,7 +1208,7 @@ build-backend = "hatchling.build"
         .unwrap()
         .unwrap();
         let m = manifest(&dir, "w");
-        let url = format!("\"url\":\"file://{}\"", wheel.path.display());
+        let url = format!("\"url\":\"{}\"", file_url(&wheel.path));
         let line = m
             .inventory
             .iter()
@@ -1266,7 +1274,11 @@ build-backend = "hatchling.build"
             .unwrap()
             .unwrap();
         assert!(manifest(&dir, "r").interpreter.version.starts_with("3.12"));
-        std::fs::write(venv.join("bin/oldtool"), "#!/bin/sh\n").unwrap();
+        std::fs::write(
+            venv.join(crate::sys::VENV_BIN).join("oldtool"),
+            "#!/bin/sh\n",
+        )
+        .unwrap();
         std::fs::write(dir.path().join(".python-version"), "3.14\n").unwrap();
         provision(&uv, &t, dir.path(), &cache(&dir), None, &sink(&dir), go())
             .await
@@ -1274,7 +1286,7 @@ build-backend = "hatchling.build"
             .unwrap();
         assert!(manifest(&dir, "r").interpreter.version.starts_with("3.14"));
         assert!(
-            !venv.join("bin/oldtool").exists(),
+            !venv.join(crate::sys::VENV_BIN).join("oldtool").exists(),
             "scripts from the 3.12 venv survived"
         );
     }
@@ -1299,7 +1311,7 @@ build-backend = "hatchling.build"
         let mut t = task(&dir, "r");
         let mut ids = Vec::new();
         for dep in &deps {
-            t.env_spec.packages = vec![format!("dep @ file://{}", dep.display())];
+            t.env_spec.packages = vec![format!("dep @ {}", file_url(dep))];
             ids.push(
                 provision(&uv, &t, dir.path(), &cache(&dir), None, &sink(&dir), go())
                     .await
@@ -1311,10 +1323,7 @@ build-backend = "hatchling.build"
                 .iter()
                 .find(|l| l.starts_with("dep==1.0"))
                 .unwrap();
-            assert!(
-                line.contains(&format!("file://{}", dep.display())),
-                "{line}"
-            );
+            assert!(line.contains(&file_url(dep)), "{line}");
         }
         assert_ne!(
             ids[0], ids[1],

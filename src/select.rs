@@ -949,8 +949,16 @@ commands = [[{ add = ["echo"], when = { opt.a = true }, else = [""] }]]
                 g.provenance.cpus = 1;
                 let mut json = g.to_json().unwrap().trim_end().to_string();
                 // The canonical path first: it can contain the given one (macOS /private/tmp).
-                for root in [dir.path().canonicalize().unwrap(), dir.path().to_path_buf()] {
-                    json = json.replace(root.to_str().unwrap(), "<root>");
+                for root in [
+                    crate::sys::real_path(dir.path()).unwrap(),
+                    dir.path().into(),
+                ] {
+                    let quoted = serde_json::to_string(&root).unwrap();
+                    json = json.replace(&quoted[1..quoted.len() - 1], "<root>");
+                }
+                // Windows joins paths with `\`; the fixture has none of its own.
+                if cfg!(windows) {
+                    json = json.replace(r"\\", "/");
                 }
                 json
             })
