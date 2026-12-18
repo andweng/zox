@@ -1,4 +1,5 @@
 //! The live display on a pseudo-terminal, read back through a `vt100` screen.
+#![cfg(unix)]
 
 use std::num::NonZeroU16;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};

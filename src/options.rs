@@ -247,7 +247,7 @@ fn names_placeholder(s: &str) -> bool {
 /// root, through a symlink, is an error rather than a read.
 fn locate(root: &Path, rel: &Path, seen: &mut InputProvenance) -> anyhow::Result<Option<PathBuf>> {
     let path = root.join(rel);
-    let real = match path.canonicalize() {
+    let real = match crate::sys::real_path(&path) {
         Ok(p) => p,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             seen.files.insert(rel.to_path_buf(), None);
@@ -255,7 +255,7 @@ fn locate(root: &Path, rel: &Path, seen: &mut InputProvenance) -> anyhow::Result
         }
         Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
     };
-    if !real.starts_with(root.canonicalize()?) {
+    if !real.starts_with(crate::sys::real_path(root)?) {
         bail!(
             "file {} resolves outside the project, to {}",
             rel.display(),
@@ -552,6 +552,7 @@ present = { type = "flag", default = { file = "marker" } }
         assert_eq!(val(r, "d"), pair("cpu", "default"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn file_source_cannot_leave_root() {
         let (dir, outside) = (TempDir::new().unwrap(), TempDir::new().unwrap());

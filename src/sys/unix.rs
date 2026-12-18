@@ -291,6 +291,9 @@ pub const VENV_BIN: &str = "bin";
 pub const PATH_SEPARATOR: char = ':';
 /// The variable the default cache directory needs, for the error when it is unset.
 pub const CACHE_VAR: &str = "HOME";
+/// Added to an error removing a directory: nothing on Unix, where a running program doesn't
+/// keep its files from being removed.
+pub const BUSY_HINT: &str = "";
 
 /// An environment variable's name as zox keys it: as written, since Unix names are
 /// case-sensitive.

@@ -41,6 +41,12 @@ pub fn base() -> anyhow::Result<PathBuf> {
 pub fn entry(base: &Path, root: &Path) -> anyhow::Result<PathBuf> {
     let real = sys::real_path(root)
         .map_err(|e| anyhow::anyhow!("cannot resolve {}: {e}", root.display()))?;
+    if cfg!(windows) && real.to_str().is_none() {
+        anyhow::bail!(
+            "cannot place zox's cache for {}: the path is not valid Unicode",
+            real.display()
+        );
+    }
     let name: String = real
         .file_name()
         .map_or("root".into(), |n| n.to_string_lossy().into_owned())
@@ -190,7 +196,8 @@ pub fn remove(entry: &Path) -> anyhow::Result<bool> {
             return Err(e).with_context(|| format!("cannot lock {}", path.display()));
         }
     }
-    sys::remove_dir_all(entry).with_context(|| format!("cannot remove {}", entry.display()))?;
+    sys::remove_dir_all(entry)
+        .with_context(|| format!("cannot remove {}{}", entry.display(), sys::BUSY_HINT))?;
     Ok(true)
 }
 
@@ -290,6 +297,17 @@ mod tests {
     }
 
     #[test]
+    fn a_hard_link_counts_once() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let a = dir.path().join("a");
+        std::fs::write(&a, vec![1u8; 100_000]).unwrap();
+        let alone = bytes(dir.path());
+        std::fs::hard_link(&a, dir.path().join("b")).unwrap();
+        assert!(alone >= 100_000, "{alone}");
+        assert_eq!(bytes(dir.path()), alone);
+    }
+
+    #[test]
     fn sizes_and_ages_read_naturally() {
         assert_eq!(size(512), "0.5 KiB");
         assert_eq!(size((45 << 20) + (200 << 10)), "45.2 MiB");
@@ -318,9 +336,12 @@ mod tests {
             name.starts_with("my-app-") && name.len() == "my-app-".len() + 8,
             "{name}"
         );
-        let link = dir.path().join("link");
-        std::os::unix::fs::symlink(&a, &link).unwrap();
-        assert_eq!(entry(base, &link).unwrap(), ea);
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&a, &link).unwrap();
+            assert_eq!(entry(base, &link).unwrap(), ea);
+        }
         assert_eq!(entry(base, &a.join("..").join("my app")).unwrap(), ea);
         // A leading dot would hide the entry from `ls`.
         let hidden = dir.path().join(".hidden");

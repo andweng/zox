@@ -6,6 +6,10 @@
 mod unix;
 #[cfg(unix)]
 pub use unix::*;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::*;
 
 /// What stopped a run from outside it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

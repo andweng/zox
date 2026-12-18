@@ -413,6 +413,13 @@ mod tests {
     use crate::options::{OptDecl, decls};
     use indexmap::IndexMap;
 
+    #[cfg(windows)]
+    #[test]
+    fn host_lookups_ignore_case() {
+        let (mut seen, lower) = (InputProvenance::default(), "path");
+        assert!(Host::current().var(lower, &mut seen).is_some());
+    }
+
     fn opts() -> IndexMap<String, OptDecl> {
         let raw = toml::from_str(
             r#"

@@ -152,7 +152,11 @@ impl std::fmt::Display for Exit {
 /// An exit code as shown: in hex on Windows for codes from `0xC0000000` up, the NTSTATUS codes a
 /// crashed program ends with.
 pub(crate) fn code_text(c: i32) -> String {
-    c.to_string()
+    if cfg!(windows) && c as u32 >= 0xC000_0000 {
+        format!("0x{:08X}", c as u32)
+    } else {
+        c.to_string()
+    }
 }
 
 /// `cmd`'s output, or `None` if cancelled first. The command runs in its own process group,
@@ -213,7 +217,7 @@ pub fn which(bin: &Path, path: Option<&std::ffi::OsStr>, cwd: &Path) -> Option<P
         return std::path::absolute(cwd.join(bin)).ok();
     }
     let executable = |p: &Path| p.metadata().is_ok_and(|m| sys::executable(&m));
-    let names = sys::program_names(bin.as_os_str(), None);
+    let names = sys::program_names(bin.as_os_str(), std::env::var_os("PATHEXT").as_deref());
     std::env::split_paths(path?)
         .flat_map(|dir| names.iter().map(move |n| cwd.join(&dir).join(n)))
         .find(|p| executable(p))
@@ -377,12 +381,17 @@ async fn run_section(p: &Proc, sink: &Sink, mut cancel: watch::Receiver<Stop>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::output::Printer;
+    #[cfg(unix)]
     use std::sync::{Arc, Mutex};
     use tempfile::TempDir;
+    #[cfg(unix)]
     use tokio::sync::watch;
+    #[cfg(unix)]
     use tokio::time::{Instant, sleep, timeout};
 
+    #[cfg(unix)]
     fn sink(dir: &TempDir) -> Sink {
         let log = std::fs::File::create(dir.path().join("t.log")).unwrap();
         Sink {
@@ -393,10 +402,12 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn log(dir: &TempDir) -> String {
         std::fs::read_to_string(dir.path().join("t.log")).unwrap()
     }
 
+    #[cfg(unix)]
     fn sh(dir: &TempDir, script: &str) -> Proc {
         Proc {
             argv: vec!["sh".into(), "-c".into(), script.into()],
@@ -407,10 +418,12 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn never() -> watch::Receiver<Stop> {
         watch::channel(Stop::Run).1
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn streams_lines_to_log_and_exit_code() {
         let dir = TempDir::new().unwrap();
@@ -427,6 +440,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn missing_program_is_reported() {
         let dir = TempDir::new().unwrap();
@@ -436,6 +450,7 @@ mod tests {
         assert!(log(&dir).contains("command not found: nosuchcmd-zox"));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn non_utf8_output_is_lossy() {
         let dir = TempDir::new().unwrap();
@@ -444,6 +459,7 @@ mod tests {
         assert!(log(&dir).contains('\u{fffd}'));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn stdin_is_closed() {
         let dir = TempDir::new().unwrap();
@@ -452,10 +468,12 @@ mod tests {
         assert!(log(&dir).contains("read=1"), "{}", log(&dir));
     }
 
+    #[cfg(unix)]
     fn alive(pid: i32) -> bool {
         unsafe { libc::kill(pid, 0) == 0 }
     }
 
+    #[cfg(unix)]
     async fn pid_from(file: &Path) -> i32 {
         for _ in 0..500 {
             if let Some(pid) = std::fs::read_to_string(file)
@@ -469,6 +487,7 @@ mod tests {
         panic!("no pid in {}", file.display());
     }
 
+    #[cfg(unix)]
     async fn gone(pid: i32) -> bool {
         for _ in 0..200 {
             if !alive(pid) {
@@ -479,6 +498,7 @@ mod tests {
         false
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn cancel_kills_process_group() {
         let dir = TempDir::new().unwrap();
@@ -504,6 +524,7 @@ mod tests {
         assert!(gone(pid).await, "grandchild {pid} survived");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_command_dropped_mid_run_is_killed_with_its_group() {
         // A panicking node's future is dropped mid-command, before any teardown.
@@ -520,6 +541,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn leftover_background_process_is_killed_on_exit() {
         let dir = TempDir::new().unwrap();
@@ -532,6 +554,7 @@ mod tests {
         assert!(gone(pid_from(&dir.path().join("pidfile")).await).await);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn already_cancelled_does_not_spawn() {
         let dir = TempDir::new().unwrap();
@@ -545,6 +568,7 @@ mod tests {
         assert_eq!(log(&dir), "");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn missing_program_behind_unsearchable_path_entry_is_not_found() {
         // execvp reports EACCES, not ENOENT, when any PATH entry cannot be searched (seen with
@@ -565,6 +589,7 @@ mod tests {
         assert!(log(&dir).contains("command not found: nosuchcmd-zox"));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn interactive_cancel_waits_without_signalling() {
         let dir = TempDir::new().unwrap();
@@ -584,6 +609,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn interactive_cancel_is_bounded() {
         // An interactive command that ignores the terminal's Ctrl+C is still stopped: by pid,
@@ -610,6 +636,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn interactive_death_by_sigint_is_cancelled() {
         // The terminal's Ctrl+C reaches an interactive command directly, often before zox's own
@@ -625,6 +652,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn kill_skips_the_interactive_grace() {
         let dir = TempDir::new().unwrap();
@@ -644,6 +672,7 @@ mod tests {
         assert!(start.elapsed() < GRACE / 2, "{:?}", start.elapsed());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn escaped_process_does_not_hang_output() {
         let dir = TempDir::new().unwrap();
@@ -670,6 +699,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn long_lines_are_split() {
         let dir = TempDir::new().unwrap();
@@ -687,6 +717,7 @@ mod tests {
         assert_eq!(lens, vec![MAX_LINE as usize; 16]);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn descendants_get_grace_after_leader_exits() {
         let dir = TempDir::new().unwrap();
@@ -712,6 +743,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn utf8_is_not_split_at_chunk_boundary() {
         let dir = TempDir::new().unwrap();
@@ -732,6 +764,30 @@ mod tests {
             &log[log.len() - 8..]
         );
         assert_eq!(log.matches('a').count(), MAX_LINE as usize - 1);
+    }
+
+    #[test]
+    fn codes_show_in_hex_only_on_windows() {
+        let shown = if cfg!(windows) {
+            "0xC0000005"
+        } else {
+            "-1073741819"
+        };
+        assert_eq!(code_text(-1073741819), shown);
+        assert_eq!(code_text(3), "3");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn which_finds_a_cmd_file_on_path() {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("tool.cmd"), "@echo off\n").unwrap();
+        std::fs::write(dir.path().join("other.exe"), "").unwrap();
+        let path = Some(dir.path().as_os_str());
+        let found = |n: &str| which(Path::new(n), path, dir.path());
+        assert_eq!(found("tool"), Some(dir.path().join("tool.cmd")));
+        assert_eq!(found("other.exe"), Some(dir.path().join("other.exe")));
+        assert_eq!(found("missing"), None);
     }
 
     #[test]

@@ -503,7 +503,7 @@ pub async fn remove_dir(dir: &Path) -> anyhow::Result<()> {
     let owned = dir.to_path_buf();
     tokio::task::spawn_blocking(move || crate::sys::remove_dir_all(&owned))
         .await?
-        .with_context(|| format!("cannot remove {}", dir.display()))
+        .with_context(|| format!("cannot remove {}{}", dir.display(), crate::sys::BUSY_HINT))
 }
 
 /// Reconciles `<cache>/envs/<slug>` with `t`'s request and writes its manifest, where `cache` is
@@ -629,6 +629,7 @@ pub async fn build_wheel(
 mod tests {
     use super::*;
     use crate::ir::TaskSpec;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use tempfile::TempDir;
 
@@ -797,10 +798,12 @@ mod tests {
         assert_eq!(parse_version(""), None);
     }
 
+    #[cfg(unix)]
     fn fake_uv(dir: &TempDir, version: &str) -> PathBuf {
         fake_uv_at(&dir.path().join("uv"), version)
     }
 
+    #[cfg(unix)]
     fn fake_uv_at(bin: &Path, version: &str) -> PathBuf {
         std::fs::write(bin, format!("#!/bin/sh\necho 'uv {version} (fake)'\n")).unwrap();
         std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -817,6 +820,7 @@ mod tests {
         bin.to_path_buf()
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn rejects_old_uv() {
         let dir = TempDir::new().unwrap();
@@ -851,6 +855,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn resolves_relative_bin_against_cwd() {
         let dir = TempDir::new().unwrap();
@@ -865,6 +870,7 @@ mod tests {
         assert_eq!(which(&uv, None, Path::new("/elsewhere")), Some(uv));
     }
 
+    #[cfg(unix)]
     #[test]
     fn resolves_bare_name_on_path() {
         let dir = TempDir::new().unwrap();

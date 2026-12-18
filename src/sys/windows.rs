@@ -1,0 +1,371 @@
+//! Windows: jobs and console control events, the console, `PATHEXT`, and file IDs.
+
+use super::StopCause;
+use crate::proc::{Exit, Stop};
+use std::borrow::Cow;
+use std::ffi::{OsStr, OsString};
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tokio::process::{Child, Command};
+use tokio::sync::watch;
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+use windows_sys::Win32::Storage::FileSystem::{
+    BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    GetFileInformationByHandle,
+};
+
+/// A command's job: everything the command starts runs in it, and closing it ends them all.
+pub struct Tree(HANDLE);
+
+// SAFETY: a job handle is a kernel object handle, usable from any thread.
+unsafe impl Send for Tree {}
+// SAFETY: as above; `Tree` only passes the handle to thread-safe calls.
+unsafe impl Sync for Tree {}
+
+impl Tree {
+    /// Torn down: closing the job ends whatever is left in it, which is nothing by now.
+    pub fn done(self) {}
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        // SAFETY: the job handle is open, and only `Tree` owns it.
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// Windows has no Ctrl+Z: nothing to stop.
+pub fn suspend() {}
+
+pub fn isolate(_cmd: &mut Command, _interactive: bool) {
+    todo!("jobs")
+}
+
+pub fn adopt(_child: &Child, _interactive: bool) -> std::io::Result<Option<Tree>> {
+    todo!("jobs")
+}
+
+pub async fn teardown(
+    _tree: Option<&Tree>,
+    _child: &mut Child,
+    _stop: &watch::Receiver<Stop>,
+    _exited: bool,
+) {
+    todo!("jobs")
+}
+
+/// Windows passes the program as found; there is no separate `argv[0]` to set.
+pub fn set_arg0(_cmd: &mut Command, _arg0: &str) {}
+
+pub fn exit_of(_status: std::process::ExitStatus, _interactive: bool) -> Exit {
+    todo!("exit codes")
+}
+
+pub fn interrupted() -> bool {
+    todo!("console control events")
+}
+
+pub struct Signals;
+
+impl Signals {
+    pub fn new() -> anyhow::Result<Signals> {
+        todo!("console control events")
+    }
+
+    pub async fn recv(&mut self) -> StopCause {
+        todo!("console control events")
+    }
+}
+
+pub struct CtrlZ;
+
+impl CtrlZ {
+    pub fn new() -> anyhow::Result<CtrlZ> {
+        todo!("console control events")
+    }
+
+    pub async fn recv(&mut self) -> Option<()> {
+        todo!("console control events")
+    }
+}
+
+pub fn end_by(_cause: StopCause) -> ! {
+    todo!("exit codes")
+}
+
+pub fn stdout_tty() -> bool {
+    false
+}
+
+pub fn terminal_size() -> Option<(usize, usize)> {
+    None
+}
+
+/// Windows has no foreground job: zox may always change its console.
+pub fn foreground() -> bool {
+    true
+}
+
+pub struct Saved;
+
+pub fn save_terminal() -> Option<Saved> {
+    None
+}
+
+pub fn draw_mode(_saved: &Saved) {}
+
+pub fn restore_terminal(_saved: &Saved) {}
+
+/// Windows has no Ctrl+Z to catch.
+pub fn catch_ctrl_z() {}
+
+pub fn ctrl_z_pressed() -> bool {
+    false
+}
+
+/// Where a venv keeps its programs.
+pub const VENV_BIN: &str = "Scripts";
+/// Between `PATH` entries.
+pub const PATH_SEPARATOR: char = ';';
+/// The variable the default cache directory needs, for the error when it is unset.
+pub const CACHE_VAR: &str = "LOCALAPPDATA";
+/// Added to an error removing a directory: Windows refuses while a program holds a file in it.
+pub const BUSY_HINT: &str = "; another program may be using it";
+
+/// An environment variable's name as zox keys it: in upper case, since Windows names are
+/// case-insensitive, and the host's `Path` and zox's `PATH` must be one variable.
+pub fn env_name(name: &str) -> Cow<'_, str> {
+    match name.bytes().any(|b| b.is_ascii_lowercase()) || !name.is_ascii() {
+        true => Cow::Owned(name.to_uppercase()),
+        false => Cow::Borrowed(name),
+    }
+}
+
+/// The file names a bare program name may have on `PATH`: the name itself when it already ends
+/// in one of `pathext`'s extensions, else the name with each of them, in order. `pathext` is
+/// `PATHEXT`; unset or empty, it is `.COM;.EXE;.BAT;.CMD`.
+pub fn program_names(bin: &OsStr, pathext: Option<&OsStr>) -> Vec<OsString> {
+    let pathext = pathext
+        .and_then(OsStr::to_str)
+        .filter(|p| !p.is_empty())
+        .unwrap_or(".COM;.EXE;.BAT;.CMD");
+    let exts: Vec<&str> = pathext.split(';').filter(|e| !e.is_empty()).collect();
+    let known = Path::new(bin)
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|x| {
+            exts.iter()
+                .any(|e| e.trim_start_matches('.').eq_ignore_ascii_case(x))
+        });
+    if known {
+        return vec![bin.to_owned()];
+    }
+    exts.iter()
+        .map(|e| {
+            let mut name = bin.to_owned();
+            name.push(e);
+            name
+        })
+        .collect()
+}
+
+/// Whether a file with metadata `m` can be run: Windows has no execute bit, so any file.
+pub fn executable(m: &std::fs::Metadata) -> bool {
+    m.is_file()
+}
+
+/// `p` with every link resolved, written without the `\\?\` prefix `canonicalize` adds, which uv,
+/// Python and people reading output handle badly.
+pub fn real_path(p: &Path) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(p).map(plain_path)
+}
+
+/// `\\?\C:\x` as `C:\x` and `\\?\UNC\srv\share\x` as `\\srv\share\x`; any other path as is.
+/// `ponytail:` keeps no prefix for a drive path past 260 characters or with a reserved name;
+/// check `dunce`'s rules if one shows up.
+fn plain_path(p: PathBuf) -> PathBuf {
+    let Some(s) = p.to_str() else {
+        return p;
+    };
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = s.strip_prefix(r"\\?\")
+        && let [drive, b':', ..] = rest.as_bytes()
+        && drive.is_ascii_alphabetic()
+    {
+        return PathBuf::from(rest);
+    }
+    p
+}
+
+/// The cache directory when `ZOX_CACHE_DIR` is unset: `%LOCALAPPDATA%\zox`, beside uv's cache.
+/// `HOME` and `XDG_CACHE_HOME` play no part, since Git Bash sets `HOME` and cmd doesn't.
+pub fn default_cache(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    var("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
+        .map(|v| PathBuf::from(v).join("zox"))
+}
+
+/// Paths are shown in full: Windows has no `~`.
+pub fn home() -> Option<PathBuf> {
+    None
+}
+
+/// Opens `path` to read its identity, a directory or a link included.
+fn open_for_id(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+}
+
+/// The open `file`'s volume serial number and file index.
+fn file_id(file: &std::fs::File) -> std::io::Result<(u64, u64)> {
+    // SAFETY: BY_HANDLE_FILE_INFORMATION is plain data, filled from an open handle.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let index = (info.nFileIndexHigh as u64) << 32 | info.nFileIndexLow as u64;
+    Ok((info.dwVolumeSerialNumber as u64, index))
+}
+
+/// Whether `path` still names the open `file`.
+pub fn same_file(path: &Path, file: &std::fs::File) -> std::io::Result<bool> {
+    let Ok(other) = open_for_id(path) else {
+        return Ok(false);
+    };
+    Ok(file_id(&other)? == file_id(file)?)
+}
+
+/// The identity disk usage counts a file once by: its volume and file index.
+/// `ponytail:` opens every file; read IDs from the directory listing if `zox cache list` is slow.
+pub fn usage_key(path: &Path, _m: &std::fs::Metadata) -> Option<(u64, u64)> {
+    open_for_id(path).and_then(|f| file_id(&f)).ok()
+}
+
+/// The disk space a file with metadata `m` takes: its length.
+pub fn disk_bytes(m: &std::fs::Metadata) -> u64 {
+    m.len()
+}
+
+/// A path from the bytes `as_encoded_bytes` gave, which for the paths zox stores are UTF-8.
+pub fn path_from_bytes(b: Vec<u8>) -> Option<PathBuf> {
+    String::from_utf8(b).ok().map(PathBuf::from)
+}
+
+/// Removes `p` and everything under it, retrying while another program (a virus scanner, a
+/// process that has only just exited) still holds a file in it.
+/// `ponytail:` a fixed 2 s budget; lengthen it if real scanners outlast it.
+pub fn remove_dir_all(p: &Path) -> std::io::Result<()> {
+    const SHARING_VIOLATION: i32 = 32;
+    let mut tries = 0;
+    loop {
+        match std::fs::remove_dir_all(p) {
+            Err(e)
+                if tries < 20
+                    && (e.kind() == std::io::ErrorKind::PermissionDenied
+                        || e.raw_os_error() == Some(SHARING_VIOLATION)) =>
+            {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            done => return done,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(bin: &str, ext: Option<&str>) -> Vec<String> {
+        program_names(bin.as_ref(), ext.map(OsStr::new))
+            .into_iter()
+            .map(|n| n.into_string().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_bare_name_gets_each_pathext_extension() {
+        assert_eq!(
+            names("pytest", Some(".COM;.EXE;;.CMD")),
+            ["pytest.COM", "pytest.EXE", "pytest.CMD"]
+        );
+        assert_eq!(names("uv", None), ["uv.COM", "uv.EXE", "uv.BAT", "uv.CMD"]);
+    }
+
+    #[test]
+    fn a_name_with_a_known_extension_is_tried_as_is() {
+        assert_eq!(names("pytest.exe", Some(".COM;.EXE")), ["pytest.exe"]);
+        assert_eq!(names("x.py", Some(".COM;.EXE")), ["x.py.COM", "x.py.EXE"]);
+    }
+
+    #[test]
+    fn names_fold_to_upper_case() {
+        assert_eq!(env_name("Path"), "PATH");
+        assert!(matches!(env_name("PATH"), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn verbatim_prefixes_are_stripped() {
+        for (from, to) in [
+            (r"\\?\C:\x\y", r"C:\x\y"),
+            (r"\\?\UNC\srv\share\x", r"\\srv\share\x"),
+            (r"C:\x", r"C:\x"),
+            (r"\\?\GLOBALROOT\x", r"\\?\GLOBALROOT\x"),
+        ] {
+            assert_eq!(plain_path(from.into()), PathBuf::from(to));
+        }
+    }
+
+    #[test]
+    fn the_cache_defaults_to_local_app_data() {
+        let local =
+            |k: &str| (k == "LOCALAPPDATA").then(|| OsString::from(r"C:\Users\u\AppData\Local"));
+        assert_eq!(
+            default_cache(local),
+            Some(PathBuf::from(r"C:\Users\u\AppData\Local\zox"))
+        );
+        assert_eq!(
+            default_cache(|k| (k == "HOME").then(|| OsString::from(r"C:\h"))),
+            None
+        );
+    }
+
+    #[test]
+    fn a_replaced_file_is_not_the_same_file() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("f");
+        std::fs::write(&path, "a").unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        assert!(same_file(&path, &file).unwrap());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, "b").unwrap();
+        assert!(!same_file(&path, &file).unwrap());
+    }
+
+    #[test]
+    fn removal_waits_for_a_file_held_briefly() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let path = sub.join("f");
+        std::fs::write(&path, "a").unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        remove_dir_all(&sub).unwrap();
+        release.join().unwrap();
+        assert!(!sub.exists());
+    }
+}

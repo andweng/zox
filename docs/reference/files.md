@@ -203,6 +203,8 @@ zox passes your environment to every task command unchanged, apart from the vari
 | `ZOX_CACHE_DIR` | Where zox keeps what it builds; a relative path counts from the directory zox runs in. See [The cache directory](#the-cache-directory). |
 | `XDG_CACHE_HOME` | When `ZOX_CACHE_DIR` is unset and this is an absolute path, zox's cache directory is `$XDG_CACHE_HOME/zox`. |
 | `HOME` | When neither is set, zox's cache directory is `$HOME/.cache/zox`. |
+| `LOCALAPPDATA` | On Windows, when `ZOX_CACHE_DIR` is unset, zox's cache directory is `%LOCALAPPDATA%\zox`. |
+| `PATHEXT` | On Windows, the extensions zox tries, in order, when a command names a program without one. Unset, it is `.COM;.EXE;.BAT;.CMD`. |
 
 ### Variables zox sets for tasks
 

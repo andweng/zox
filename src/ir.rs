@@ -341,12 +341,12 @@ pub fn topo_order(g: &TaskGraph) -> anyhow::Result<Vec<String>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
-    fn task(id: &str, family: &str, depends_on: Vec<DependencyRef>) -> TaskSpec {
+    pub(crate) fn task(id: &str, family: &str, depends_on: Vec<DependencyRef>) -> TaskSpec {
         TaskSpec {
             id: id.into(),
             family: family.into(),

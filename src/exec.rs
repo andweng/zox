@@ -826,4 +826,34 @@ mod tests {
             "/r/.zox/logs/1/a.log"
         );
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_venv_comes_first_on_one_path() {
+        let mut t = crate::ir::tests::task("t", "t", vec![]);
+        t.env.insert("path".into(), r"C:\task".into());
+        let cmd = CommandSpec {
+            argv: vec!["x".into()],
+            success_codes: vec![0],
+            env: BTreeMap::new(),
+            cwd: None,
+            allow_failure: false,
+        };
+        let env = command_env(
+            &t,
+            &cmd,
+            1,
+            Path::new(r"C:\v"),
+            Path::new(r"C:\tmp"),
+            false,
+            None,
+        )
+        .unwrap();
+        let paths: Vec<_> = env
+            .keys()
+            .filter(|k| k.eq_ignore_ascii_case("path"))
+            .collect();
+        assert_eq!(paths, ["PATH"]);
+        assert_eq!(env["PATH"], r"C:\v\Scripts;C:\task");
+    }
 }

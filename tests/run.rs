@@ -1,4 +1,6 @@
 //! `zox run` end to end, against the real `uv`.
+// ponytail: Unix-only until Task 3 makes these runs portable.
+#![cfg(unix)]
 
 use serde_json::Value;
 use std::collections::BTreeSet;

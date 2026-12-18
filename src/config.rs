@@ -1197,6 +1197,7 @@ mod tests {
         parse(dir.path()).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn parse_reads_no_option_sources() {
         let (dir, outside) = (

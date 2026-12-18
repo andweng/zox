@@ -148,10 +148,10 @@ fn cache_clean(base: &Path, projects: &[PathBuf]) -> anyhow::Result<ExitCode> {
     use zox::cache::{bytes, entries, remove, shown, size};
     let cwd = std::env::current_dir()?;
     let wanted = match projects {
-        [] => vec![std::fs::canonicalize(root()?)?],
+        [] => vec![zox::sys::real_path(&root()?)?],
         named => named
             .iter()
-            .map(|p| std::fs::canonicalize(cwd.join(p)).unwrap_or_else(|_| cwd.join(p)))
+            .map(|p| zox::sys::real_path(&cwd.join(p)).unwrap_or_else(|_| cwd.join(p)))
             .collect(),
     };
     // Only the entries it removes are sized: sizing every entry can take a while.
