@@ -11,6 +11,7 @@ pub mod output;
 pub mod proc;
 pub mod sched;
 pub mod select;
+pub mod sys;
 pub mod template;
 pub mod term;
 pub mod tui;

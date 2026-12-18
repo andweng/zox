@@ -32,7 +32,7 @@ impl Outcome {
 #[serde(tag = "reason", rename_all = "snake_case")]
 pub enum RunStop {
     FailFast { task: String },
-    Signal { signal: i32 },
+    Signal { signal: crate::sys::StopCause },
 }
 
 pub struct Scheduler {

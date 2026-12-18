@@ -211,13 +211,13 @@ fn run_tasks(args: &RunArgs, posargs: Vec<String>) -> anyhow::Result<ExitCode> {
     rt.shutdown_background();
     let report = match report {
         Err(e) => match e.downcast_ref::<exec::Interrupted>() {
-            Some(&exec::Interrupted(signal)) => reraise(signal),
+            Some(&exec::Interrupted(cause)) => zox::sys::end_by(cause),
             None => return Err(e),
         },
         Ok(report) => report,
     };
-    if let Some(signal) = report.signal {
-        reraise(signal);
+    if let Some(cause) = report.signal {
+        zox::sys::end_by(cause);
     }
     let passed = report.tasks.iter().all(|t| t.outcome == Outcome::Passed);
     Ok(if passed {
@@ -225,18 +225,6 @@ fn run_tasks(args: &RunArgs, posargs: Vec<String>) -> anyhow::Result<ExitCode> {
     } else {
         ExitCode::from(1)
     })
-}
-
-/// Ends zox by `signal`, as its default action would have, once the report is written: a shell
-/// stops a script on Ctrl+C only if the child died by SIGINT, and takes a normal exit to mean
-/// the child handled it.
-fn reraise(signal: i32) -> ! {
-    // SAFETY: restores the default action for one signal and raises it on this process.
-    unsafe {
-        libc::signal(signal, libc::SIG_DFL);
-        libc::raise(signal);
-    }
-    std::process::exit(128 + signal)
 }
 
 /// IDs need no DOT escaping: none contains `"`, `\`, or a control character.

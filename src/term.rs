@@ -2,7 +2,8 @@
 //! (echo off, cursor hidden) only in the foreground, giving it back as found, Ctrl+Z, and a panic
 //! hook that leaves it usable.
 
-use std::io::{IsTerminal, Write};
+use crate::sys;
+use std::io::Write;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 
@@ -12,16 +13,15 @@ pub static ROWS: AtomicUsize = AtomicUsize::new(0);
 pub static HALTED: AtomicBool = AtomicBool::new(false);
 
 /// The terminal's settings as found.
-static SAVED: OnceLock<libc::termios> = OnceLock::new();
+static SAVED: OnceLock<sys::Saved> = OnceLock::new();
 /// Whether this run holds the terminal for drawing: echo off, cursor hidden.
 static OWNED: AtomicBool = AtomicBool::new(false);
-static TSTP: AtomicBool = AtomicBool::new(false);
 
 /// Whether stdout is a terminal worth drawing on.
 pub fn usable() -> bool {
     let var = |k| std::env::var(k).ok();
     usable_with(
-        std::io::stdout().is_terminal(),
+        sys::stdout_tty(),
         var("TERM").as_deref(),
         var("CI").as_deref(),
     )
@@ -40,25 +40,17 @@ pub fn width() -> Option<usize> {
 
 /// (columns, rows); (80, 24) when unknown.
 pub fn size() -> (usize, usize) {
-    // SAFETY: TIOCGWINSZ fills a winsize, which is plain data.
-    let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
-    match unsafe { libc::ioctl(1, libc::TIOCGWINSZ, &mut ws) } == 0 && ws.ws_col > 0 {
-        true => (ws.ws_col as usize, ws.ws_row as usize),
-        false => (80, 24),
-    }
+    sys::terminal_size().unwrap_or((80, 24))
 }
 
 pub fn foreground() -> bool {
-    // SAFETY: plain calls on fd 1 and on this process.
-    unsafe { libc::tcgetpgrp(1) == libc::getpgrp() }
+    sys::foreground()
 }
 
 /// Reads the terminal's settings as found, once.
 pub fn save() {
-    // SAFETY: termios is plain data, filled by tcgetattr from fd 1.
-    let mut t: libc::termios = unsafe { std::mem::zeroed() };
-    if unsafe { libc::tcgetattr(1, &mut t) } == 0 {
-        let _ = SAVED.set(t);
+    if let Some(saved) = sys::save_terminal() {
+        let _ = SAVED.set(saved);
     }
 }
 
@@ -81,10 +73,7 @@ pub fn take() -> bool {
         return false;
     };
     OWNED.store(true, SeqCst);
-    let mut t = *saved;
-    t.c_lflag &= !libc::ECHO;
-    // SAFETY: fd 1 is the terminal `saved` was read from, and `t` is a valid termios.
-    unsafe { libc::tcsetattr(1, libc::TCSANOW, &t) };
+    sys::draw_mode(saved);
     true
 }
 
@@ -111,13 +100,8 @@ pub fn restore() {
 
 fn restore_saved() {
     if let Some(saved) = SAVED.get() {
-        // SAFETY: as in `take`.
-        unsafe { libc::tcsetattr(1, libc::TCSANOW, saved) };
+        sys::restore_terminal(saved);
     }
-}
-
-extern "C" fn on_tstp(_: libc::c_int) {
-    TSTP.store(true, SeqCst);
 }
 
 /// The SIGTSTP handler, and a panic hook that stops drawing and gives the terminal back before
@@ -126,8 +110,7 @@ extern "C" fn on_tstp(_: libc::c_int) {
 pub fn install() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        // SAFETY: the handler only stores to an atomic.
-        unsafe { libc::signal(libc::SIGTSTP, on_tstp as *const () as libc::sighandler_t) };
+        sys::catch_ctrl_z();
         let hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             HALTED.store(true, SeqCst);
@@ -145,7 +128,7 @@ pub fn install() {
 
 /// Whether a Ctrl+Z arrived since the last call.
 pub fn suspended() -> bool {
-    TSTP.swap(false, SeqCst)
+    sys::ctrl_z_pressed()
 }
 
 /// Erases the block of `rows` rows above the cursor. The cursor waits on an empty line below the

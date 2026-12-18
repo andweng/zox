@@ -782,12 +782,7 @@ impl Board {
             RunStop::FailFast { task } => {
                 format!("after {} failed (--fail-fast)", labels.get(task))
             }
-            RunStop::Signal { signal } => match *signal {
-                libc::SIGINT => "after Ctrl+C".into(),
-                libc::SIGTERM => "after SIGTERM".into(),
-                libc::SIGHUP => "after SIGHUP".into(),
-                n => format!("after signal {n}"),
-            },
+            RunStop::Signal { signal } => format!("after {}", signal.label()),
         };
         Some(self.paint.code("33", &cut(&format!("stopping {cause}"), w)))
     }
@@ -1107,7 +1102,7 @@ mod tests {
             )
         );
         b.stop(RunStop::Signal {
-            signal: libc::SIGINT,
+            signal: crate::sys::StopCause::Interrupt,
         });
         let f = text(&b.frame(t0 + 3 * S, 79, 24));
         assert_eq!(

@@ -73,7 +73,7 @@ impl Host {
     pub fn current() -> Host {
         Host {
             env: std::env::vars_os()
-                .filter_map(|(k, v)| Some((k.into_string().ok()?, v)))
+                .filter_map(|(k, v)| Some((crate::sys::env_name(k.to_str()?).into_owned(), v)))
                 .collect(),
             os: std::env::consts::OS.into(),
             arch: std::env::consts::ARCH.into(),
@@ -82,7 +82,10 @@ impl Host {
 
     /// An env var's value, recording its SHA-256, or `None` if unset, as provenance.
     pub fn var(&self, name: &str, seen: &mut InputProvenance) -> Option<&OsStr> {
-        let v = self.env.get(name).map(OsString::as_os_str);
+        let v = self
+            .env
+            .get(&*crate::sys::env_name(name))
+            .map(OsString::as_os_str);
         seen.env
             .insert(name.into(), v.map(|v| sha256_hex(v.as_encoded_bytes())));
         v

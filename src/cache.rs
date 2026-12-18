@@ -1,43 +1,37 @@
 //! Where zox keeps what it builds: one entry per project under a cache directory outside every
 //! project, so build backends and linters that walk a project never walk its environments.
 
+use crate::sys;
 use anyhow::Context;
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::os::unix::ffi::OsStringExt;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use unicode_width::UnicodeWidthStr;
 
-/// The cache directory: `ZOX_CACHE_DIR` (relative to `cwd`), else `$XDG_CACHE_HOME/zox` when that
-/// is absolute, else `$HOME/.cache/zox`. Empty values count as unset.
+/// The cache directory: `ZOX_CACHE_DIR` (relative to `cwd`) when set and not empty, else the
+/// platform's `default` (`sys::default_cache`).
 pub fn base_from(
     zox: Option<OsString>,
-    xdg: Option<OsString>,
-    home: Option<OsString>,
+    default: Option<PathBuf>,
     cwd: &Path,
 ) -> anyhow::Result<PathBuf> {
-    let set = |v: Option<OsString>| v.filter(|v| !v.is_empty()).map(PathBuf::from);
-    if let Some(z) = set(zox) {
+    if let Some(z) = zox.filter(|v| !v.is_empty()) {
         return Ok(cwd.join(z));
     }
-    if let Some(x) = set(xdg).filter(|x| x.is_absolute()) {
-        return Ok(x.join("zox"));
-    }
-    match set(home) {
-        Some(h) => Ok(h.join(".cache").join("zox")),
-        None => anyhow::bail!("cannot place zox's cache: set ZOX_CACHE_DIR or HOME"),
-    }
+    default.ok_or_else(|| {
+        anyhow::anyhow!(
+            "cannot place zox's cache: set ZOX_CACHE_DIR or {}",
+            sys::CACHE_VAR
+        )
+    })
 }
 
 /// `base_from` with this process's environment and current directory.
 pub fn base() -> anyhow::Result<PathBuf> {
-    let var = std::env::var_os;
     base_from(
-        var("ZOX_CACHE_DIR"),
-        var("XDG_CACHE_HOME"),
-        var("HOME"),
+        std::env::var_os("ZOX_CACHE_DIR"),
+        sys::default_cache(|k| std::env::var_os(k)),
         &std::env::current_dir()?,
     )
 }
@@ -45,8 +39,7 @@ pub fn base() -> anyhow::Result<PathBuf> {
 /// A project's entry: `<base>/projects/<root's name>-<hash of its canonical path>`, with no
 /// leading dot, so that it isn't hidden.
 pub fn entry(base: &Path, root: &Path) -> anyhow::Result<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-    let real = std::fs::canonicalize(root)
+    let real = sys::real_path(root)
         .map_err(|e| anyhow::anyhow!("cannot resolve {}: {e}", root.display()))?;
     let name: String = real
         .file_name()
@@ -63,7 +56,7 @@ pub fn entry(base: &Path, root: &Path) -> anyhow::Result<PathBuf> {
         .collect::<String>()
         .trim_start_matches('.')
         .to_string();
-    let hash = &crate::ir::sha256_hex(real.as_os_str().as_bytes())[..8];
+    let hash = &crate::ir::sha256_hex(real.as_os_str().as_encoded_bytes())[..8];
     Ok(base.join("projects").join(format!("{name}-{hash}")))
 }
 
@@ -71,9 +64,8 @@ pub fn entry(base: &Path, root: &Path) -> anyhow::Result<PathBuf> {
 /// records the last use) and returns its `in-use.lock`, held shared until dropped, so that
 /// `zox cache clean` leaves the entry alone meanwhile.
 pub fn hold(entry: &Path, root: &Path) -> anyhow::Result<std::fs::File> {
-    use std::os::unix::ffi::OsStrExt;
-    let real = std::fs::canonicalize(root)
-        .with_context(|| format!("cannot resolve {}", root.display()))?;
+    let real =
+        sys::real_path(root).with_context(|| format!("cannot resolve {}", root.display()))?;
     std::fs::create_dir_all(entry).with_context(|| format!("cannot create {}", entry.display()))?;
     let path = entry.join("in-use.lock");
     let file = std::fs::OpenOptions::new()
@@ -91,11 +83,11 @@ pub fn hold(entry: &Path, root: &Path) -> anyhow::Result<std::fs::File> {
         }
     }
     // A clean that ended between the open and the lock removed this file: its lock guards nothing.
-    if std::fs::metadata(&path).map(|m| m.ino()).ok() != Some(file.metadata()?.ino()) {
+    if !sys::same_file(&path, &file)? {
         return Err(cleaning());
     }
     let project = entry.join("project");
-    std::fs::write(&project, real.as_os_str().as_bytes())
+    std::fs::write(&project, real.as_os_str().as_encoded_bytes())
         .with_context(|| format!("cannot write {}", project.display()))?;
     Ok(file)
 }
@@ -129,7 +121,7 @@ pub fn entries(base: &Path) -> anyhow::Result<Vec<(PathBuf, Option<PathBuf>)>> {
         }
         let project = std::fs::read(dir.join("project"))
             .ok()
-            .map(|b| OsString::from_vec(b).into());
+            .and_then(sys::path_from_bytes);
         found.push((dir, project));
     }
     found.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
@@ -172,7 +164,9 @@ fn usage(path: &Path, seen: &mut HashMap<(u64, u64), u64>) {
     let Ok(m) = std::fs::symlink_metadata(path) else {
         return;
     };
-    seen.insert((m.dev(), m.ino()), m.blocks() * 512);
+    if let Some(key) = sys::usage_key(path, &m) {
+        seen.insert(key, sys::disk_bytes(&m));
+    }
     if m.is_dir() {
         for e in std::fs::read_dir(path).into_iter().flatten().flatten() {
             usage(&e.path(), seen);
@@ -196,7 +190,7 @@ pub fn remove(entry: &Path) -> anyhow::Result<bool> {
             return Err(e).with_context(|| format!("cannot lock {}", path.display()));
         }
     }
-    std::fs::remove_dir_all(entry).with_context(|| format!("cannot remove {}", entry.display()))?;
+    sys::remove_dir_all(entry).with_context(|| format!("cannot remove {}", entry.display()))?;
     Ok(true)
 }
 
@@ -240,9 +234,7 @@ pub fn listing(base: &Path) -> anyhow::Result<String> {
 
 /// `path`, with `~` for the home directory.
 pub fn shown(path: &Path) -> String {
-    let home = std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from);
+    let home = sys::home();
     match home.as_deref().and_then(|h| path.strip_prefix(h).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
         Some(rest) => format!("~/{}", rest.display()),
@@ -285,20 +277,16 @@ mod tests {
     }
 
     #[test]
-    fn base_prefers_zox_cache_dir_then_xdg_then_home() {
+    fn base_prefers_zox_cache_dir_then_the_default() {
         let cwd = Path::new("/work");
-        let base = |z, x, h| base_from(z, x, h, cwd).unwrap();
-        assert_eq!(base(some("/z"), some("/x"), some("/h")), Path::new("/z"));
-        assert_eq!(base(some("rel"), None, None), Path::new("/work/rel"));
-        assert_eq!(base(some(""), some("/x"), some("/h")), Path::new("/x/zox"));
-        // The XDG spec says to ignore a relative XDG_CACHE_HOME.
-        assert_eq!(
-            base(None, some("rel"), some("/h")),
-            Path::new("/h/.cache/zox")
-        );
-        assert_eq!(base(None, None, some("/h")), Path::new("/h/.cache/zox"));
-        assert!(base_from(None, None, None, cwd).is_err());
-        assert!(base_from(None, some(""), some(""), cwd).is_err());
+        let default = || Some(PathBuf::from("/d/zox"));
+        let base = |z, d| base_from(z, d, cwd).unwrap();
+        assert_eq!(base(some("/z"), default()), Path::new("/z"));
+        assert_eq!(base(some("rel"), None), Path::new("/work/rel"));
+        assert_eq!(base(some(""), default()), Path::new("/d/zox"));
+        assert_eq!(base(None, default()), Path::new("/d/zox"));
+        assert!(base_from(None, None, cwd).is_err());
+        assert!(base_from(some(""), None, cwd).is_err());
     }
 
     #[test]

@@ -6,6 +6,7 @@ use crate::ir::{BuildNode, CommandSpec, PackageMode, TaskGraph, TaskSpec, slug, 
 use crate::output::{Printer, color};
 use crate::proc::{self, Exit, Proc, Sink, Stop, host_env};
 use crate::sched::{Outcome, RunStop, Scheduler};
+use crate::sys::{self, CtrlZ, Signals, StopCause};
 use crate::tui::{Finish, Recap, Summary};
 use crate::uv::{self, Uv};
 use crate::{template, term};
@@ -15,7 +16,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
@@ -56,11 +56,11 @@ pub struct TaskReport {
 
 /// A stop signal that ended the run before anything ran: `main` ends by it.
 #[derive(Debug)]
-pub struct Interrupted(pub i32);
+pub struct Interrupted(pub StopCause);
 
 impl std::fmt::Display for Interrupted {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "stopped by signal {}", self.0)
+        write!(f, "stopped by {}", self.0.label())
     }
 }
 
@@ -81,7 +81,7 @@ pub struct Report {
     pub tasks: Vec<TaskReport>,
     /// The first stop signal received, if one stopped the run: `main` ends by it.
     #[serde(skip)]
-    pub signal: Option<i32>,
+    pub signal: Option<StopCause>,
 }
 
 /// What a node that ran reports back.
@@ -301,7 +301,7 @@ fn command_env(
         env.remove("PYTHONPATH");
     }
     for (k, v) in t.env.iter().chain(&cmd.env) {
-        env.insert(k.clone(), template::dispatch(v, cpus)?);
+        env.insert(sys::env_name(k).into_owned(), template::dispatch(v, cpus)?);
     }
     if color {
         for k in ["FORCE_COLOR", "CLICOLOR_FORCE", "PY_COLORS"] {
@@ -311,9 +311,9 @@ fn command_env(
     if let Some(c) = columns {
         env.entry("COLUMNS".into()).or_insert_with(|| c.to_string());
     }
-    let bin = utf8(&venv.join("bin"))?;
+    let bin = utf8(&venv.join(sys::VENV_BIN))?;
     let path = match env.get("PATH") {
-        Some(p) if !p.is_empty() => format!("{bin}:{p}"),
+        Some(p) if !p.is_empty() => format!("{bin}{}{p}", sys::PATH_SEPARATOR),
         _ => bin,
     };
     env.insert("PATH".into(), path);
@@ -434,33 +434,9 @@ async fn task(
 /// A failed command's or `uv` call's detail on its row: `exit 3`, `signal 9`.
 fn detail(exit: Exit) -> String {
     match exit {
-        Exit::Code(c) => format!("exit {c}"),
+        Exit::Code(c) => format!("exit {}", proc::code_text(c)),
         Exit::Signal(s) => format!("signal {s}"),
         e => e.to_string(),
-    }
-}
-
-/// SIGINT, SIGTERM, and SIGHUP: each asks the run to stop.
-struct Signals([Signal; 3]);
-
-impl Signals {
-    fn new() -> anyhow::Result<Signals> {
-        let listen = |kind| signal(kind).context("cannot listen for signals");
-        Ok(Signals([
-            listen(SignalKind::interrupt())?,
-            listen(SignalKind::terminate())?,
-            listen(SignalKind::hangup())?,
-        ]))
-    }
-
-    /// The next stop signal's number.
-    async fn recv(&mut self) -> i32 {
-        let [int, term, hup] = &mut self.0;
-        tokio::select! {
-            _ = int.recv() => libc::SIGINT,
-            _ = term.recv() => libc::SIGTERM,
-            _ = hup.recv() => libc::SIGHUP,
-        }
     }
 }
 
@@ -588,9 +564,7 @@ async fn execute(
     // this loop does (`proc::suspend`).
     let mut ctrl_z = match o.live {
         true => None,
-        false => {
-            Some(signal(SignalKind::from_raw(libc::SIGTSTP)).context("cannot listen for signals")?)
-        }
+        false => Some(CtrlZ::new()?),
     };
     let (cancel_tx, cancel) = watch::channel(Stop::Run);
     let mut sched = Scheduler::new(g, o.pool, o.limit);
@@ -744,7 +718,7 @@ async fn execute(
                 stopped_by.get_or_insert(sig);
                 cancel_tx.send_replace(level);
             }
-            Some(()) = async { ctrl_z.as_mut()?.recv().await } => proc::suspend(),
+            Some(()) = async { ctrl_z.as_mut()?.recv().await } => sys::suspend(),
         }
     }
 

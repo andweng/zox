@@ -651,7 +651,9 @@ fn file_formats_are_documented() {
         RunStop::FailFast {
             task: "lint".into(),
         },
-        RunStop::Signal { signal: 2 },
+        RunStop::Signal {
+            signal: zox::sys::StopCause::Interrupt,
+        },
     ] {
         let r = Report {
             version: REPORT_VERSION,

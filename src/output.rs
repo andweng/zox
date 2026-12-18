@@ -9,7 +9,7 @@ use crate::tui::{
     width,
 };
 use indexmap::IndexSet;
-use std::io::{BufRead, IsTerminal, Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed, Ordering::SeqCst};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -70,7 +70,7 @@ pub struct Printer {
 pub fn color() -> bool {
     let var = |k| std::env::var_os(k).map(|v| v.to_string_lossy().into_owned());
     color_with(
-        std::io::stdout().is_terminal(),
+        crate::sys::stdout_tty(),
         var("NO_COLOR").as_deref(),
         var("FORCE_COLOR").as_deref(),
         var("CLICOLOR_FORCE").as_deref(),
@@ -250,7 +250,7 @@ impl Frames {
                 emit(&term::erase(self.rows));
             }
             term::release();
-            crate::proc::suspend();
+            crate::sys::suspend();
             self.removed();
         }
         // Draw only while in the foreground, checked every pass (so after every SIGCONT too).

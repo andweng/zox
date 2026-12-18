@@ -2,17 +2,16 @@
 //! the task log and the terminal, SIGTERM → grace → SIGKILL on cancel.
 
 use crate::output::Printer;
+use crate::sys;
 use crate::tui::command_line;
 use std::collections::BTreeMap;
 use std::io::{Seek, Write};
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 use tokio::sync::watch;
 
 /// The host environment as strings.
@@ -20,7 +19,10 @@ use tokio::sync::watch;
 /// `Proc` if a real project needs one.
 pub fn host_env() -> BTreeMap<String, String> {
     std::env::vars_os()
-        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .filter_map(|(k, v)| {
+            let k = sys::env_name(k.to_str()?).into_owned();
+            Some((k, v.into_string().ok()?))
+        })
         .collect()
 }
 
@@ -139,7 +141,7 @@ impl Exit {
 impl std::fmt::Display for Exit {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            Exit::Code(c) => write!(f, "exit code {c}"),
+            Exit::Code(c) => write!(f, "exit code {}", code_text(*c)),
             Exit::Signal(s) => write!(f, "signal {s}"),
             Exit::Cancelled => f.write_str("cancelled"),
             Exit::NotFound => f.write_str("command not found"),
@@ -147,81 +149,10 @@ impl std::fmt::Display for Exit {
     }
 }
 
-/// Sends `signal` to process group `pgid`; false once no process is left in it (ESRCH).
-fn killpg(pgid: i32, signal: i32) -> bool {
-    // SAFETY: killpg has no memory-safety preconditions.
-    unsafe { libc::killpg(pgid, signal) == 0 }
-}
-
-/// The process groups of the commands running now: the terminal's Ctrl+Z reaches only zox's own
-/// group, so `suspend` stops these with it.
-static GROUPS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
-
-fn groups() -> std::sync::MutexGuard<'static, Vec<i32>> {
-    GROUPS.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// A command's process group, listed in `GROUPS` from its spawn until its teardown is `done`.
-/// Dropped before that, as when a panicking node's future is dropped mid-command, it kills what
-/// is left of the group, so nothing outlives the command even then.
-struct Group(i32);
-
-impl Group {
-    fn new(pgid: i32) -> Group {
-        groups().push(pgid);
-        Group(pgid)
-    }
-
-    /// Torn down: nothing is left to kill.
-    fn done(self) {
-        groups().retain(|&g| g != self.0);
-        std::mem::forget(self);
-    }
-}
-
-impl Drop for Group {
-    fn drop(&mut self) {
-        groups().retain(|&g| g != self.0);
-        killpg(self.0, libc::SIGKILL);
-    }
-}
-
-fn signal_groups(signal: i32) {
-    for &g in groups().iter() {
-        killpg(g, signal);
-    }
-}
-
-/// Stops zox, as the terminal's Ctrl+Z would, with every running command's process group, then
-/// continues them once zox is resumed (`fg` or `bg`). SIGSTOP, since a group whose leader has
-/// exited may be orphaned, and the kernel drops SIGTSTP sent to one.
-/// `ponytail:` a command spawned between the groups' stop and zox's own keeps running until zox
-/// resumes; close that gap with a spawn lock if it ever shows.
-pub fn suspend() {
-    signal_groups(libc::SIGSTOP);
-    // SAFETY: stops this process; execution continues here on SIGCONT.
-    unsafe { libc::raise(libc::SIGSTOP) };
-    signal_groups(libc::SIGCONT);
-}
-
-/// Teardown of a command's process group: SIGTERM, then SIGKILL once the grace period ends,
-/// unless the whole group has exited first. The leader is reaped as it goes so it stops
-/// counting as a member.
-/// `ponytail:` polls the group every 20 ms; an orphaned zombie nobody reaps (a container
-/// without an init) holds teardown to GRACE. Become a child subreaper if that shows up.
-async fn terminate(pgid: i32, child: &mut Child, stop: &watch::Receiver<Stop>) {
-    let deadline = tokio::time::Instant::now() + GRACE;
-    if !killpg(pgid, libc::SIGTERM) {
-        return;
-    }
-    while tokio::time::Instant::now() < deadline && *stop.borrow() < Stop::Kill {
-        let _ = child.try_wait();
-        if !killpg(pgid, 0) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    killpg(pgid, libc::SIGKILL);
+/// An exit code as shown: in hex on Windows for codes from `0xC0000000` up, the NTSTATUS codes a
+/// crashed program ends with.
+pub(crate) fn code_text(c: i32) -> String {
+    c.to_string()
 }
 
 /// `cmd`'s output, or `None` if cancelled first. The command runs in its own process group,
@@ -231,20 +162,21 @@ pub async fn output(
     mut cmd: Command,
     mut cancel: watch::Receiver<Stop>,
 ) -> Option<std::io::Result<std::process::Output>> {
-    cmd.process_group(0)
-        .stdin(Stdio::null())
+    sys::isolate(&mut cmd, false);
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => return Some(Err(e)),
     };
-    let (Some(pgid), Some(mut out), Some(mut err)) =
-        (child.id(), child.stdout.take(), child.stderr.take())
-    else {
+    let tree = match sys::adopt(&child, false) {
+        Ok(tree) => tree,
+        Err(e) => return Some(Err(e)),
+    };
+    let (Some(mut out), Some(mut err)) = (child.stdout.take(), child.stderr.take()) else {
         unreachable!("a spawned child with piped output");
     };
-    let group = Group::new(pgid as i32);
     let level = cancel.clone();
     let done = tokio::select! {
         done = async {
@@ -252,7 +184,7 @@ pub async fn output(
             // Whatever the leader leaves behind may hold the pipes open: tear it down.
             let leader = async {
                 let status = child.wait().await;
-                terminate(pgid as i32, &mut child, &level).await;
+                sys::teardown(tree.as_ref(), &mut child, &level, true).await;
                 status
             };
             let (status, o, e) = tokio::join!(
@@ -265,33 +197,12 @@ pub async fn output(
         } => Some(done),
         Ok(_) = cancel.wait_for(|s| *s > Stop::Run) => None,
     };
-    terminate(pgid as i32, &mut child, &level).await;
+    sys::teardown(tree.as_ref(), &mut child, &level, done.is_some()).await;
     let _ = child.wait().await;
-    group.done();
-    done
-}
-
-/// Cancel for an interactive command, which shares zox's process group and terminal: the
-/// terminal's Ctrl+C already reached it, so it gets GRACE to exit, then SIGTERM, then SIGKILL,
-/// sent to its pid alone. `Stop::Kill` skips to SIGKILL.
-async fn stop(child: &mut Child, mut stop: watch::Receiver<Stop>) {
-    for signal in [0, libc::SIGTERM, libc::SIGKILL] {
-        let signal = if *stop.borrow() == Stop::Kill {
-            libc::SIGKILL
-        } else {
-            signal
-        };
-        if let Some(pid) = child.id() {
-            // SAFETY: kill has no memory-safety preconditions; the pid is our unreaped child.
-            unsafe { libc::kill(pid as i32, signal) };
-        }
-        tokio::select! {
-            exited = tokio::time::timeout(GRACE, child.wait()) => if exited.is_ok() {
-                return;
-            },
-            Ok(_) = stop.wait_for(|s| *s == Stop::Kill), if signal != libc::SIGKILL => {}
-        }
+    if let Some(t) = tree {
+        t.done();
     }
+    done
 }
 
 /// `bin` as an absolute path, the way `execvp` finds it but without its EACCES-over-ENOENT
@@ -301,12 +212,10 @@ pub fn which(bin: &Path, path: Option<&std::ffi::OsStr>, cwd: &Path) -> Option<P
     if bin.components().count() > 1 {
         return std::path::absolute(cwd.join(bin)).ok();
     }
-    let executable = |p: &Path| {
-        p.metadata()
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    };
+    let executable = |p: &Path| p.metadata().is_ok_and(|m| sys::executable(&m));
+    let names = sys::program_names(bin.as_os_str(), None);
     std::env::split_paths(path?)
-        .map(|dir| cwd.join(dir).join(bin))
+        .flat_map(|dir| names.iter().map(move |n| cwd.join(&dir).join(n)))
         .find(|p| executable(p))
 }
 
@@ -383,14 +292,14 @@ async fn run_section(p: &Proc, sink: &Sink, mut cancel: watch::Receiver<Stop>) -
         return Exit::NotFound;
     };
     let mut cmd = Command::new(&program);
-    cmd.arg0(&p.argv[0])
-        .args(&p.argv[1..])
+    sys::set_arg0(&mut cmd, &p.argv[0]);
+    sys::isolate(&mut cmd, p.interactive);
+    cmd.args(&p.argv[1..])
         .env_clear()
         .envs(&p.env)
         .current_dir(&p.cwd);
     if !p.interactive {
-        cmd.process_group(0)
-            .stdin(Stdio::null())
+        cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
     }
@@ -410,8 +319,13 @@ async fn run_section(p: &Proc, sink: &Sink, mut cancel: watch::Receiver<Stop>) -
             return Exit::Code(126);
         }
     };
-    let group = child.id().map(|pid| pid as i32).filter(|_| !p.interactive);
-    let listed = group.map(Group::new);
+    let tree = match sys::adopt(&child, p.interactive) {
+        Ok(tree) => tree,
+        Err(e) => {
+            sink.line(&format!("cannot run {}: {e}", p.argv[0]));
+            return Exit::Code(126);
+        }
+    };
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let level = cancel.clone();
     let cancelled = async {
@@ -424,19 +338,11 @@ async fn run_section(p: &Proc, sink: &Sink, mut cancel: watch::Receiver<Stop>) -
             status = child.wait() => Some(status),
             () = cancelled => None,
         };
-        match (group, &status) {
-            (Some(g), _) => terminate(g, &mut child, &level).await,
-            (None, None) => stop(&mut child, level.clone()).await,
-            (None, Some(_)) => {}
-        }
+        sys::teardown(tree.as_ref(), &mut child, &level, status.is_some()).await;
         let _ = child.wait().await;
         match status {
             None => Exit::Cancelled,
-            // The terminal's Ctrl+C, which an interactive command shares with zox.
-            Some(Ok(s)) if p.interactive && s.signal() == Some(libc::SIGINT) => Exit::Cancelled,
-            Some(Ok(s)) => s
-                .code()
-                .map_or_else(|| Exit::Signal(s.signal().unwrap_or(0)), Exit::Code),
+            Some(Ok(s)) => sys::exit_of(s, p.interactive),
             Some(Err(e)) => {
                 sink.line(&format!("cannot wait for {}: {e}", p.argv[0]));
                 Exit::Code(-1)
@@ -457,8 +363,8 @@ async fn run_section(p: &Proc, sink: &Sink, mut cancel: watch::Receiver<Stop>) -
             () = &mut pumps => (wait.await, true),
         }
     };
-    if let Some(g) = listed {
-        g.done();
+    if let Some(t) = tree {
+        t.done();
     }
     if !drained {
         flush(sink, &mut out_buf);

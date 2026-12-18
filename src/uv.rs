@@ -501,7 +501,7 @@ fn project_name(root: &Path) -> anyhow::Result<String> {
 /// would stall every other task's output and the stop signals.
 pub async fn remove_dir(dir: &Path) -> anyhow::Result<()> {
     let owned = dir.to_path_buf();
-    tokio::task::spawn_blocking(move || std::fs::remove_dir_all(owned))
+    tokio::task::spawn_blocking(move || crate::sys::remove_dir_all(&owned))
         .await?
         .with_context(|| format!("cannot remove {}", dir.display()))
 }
