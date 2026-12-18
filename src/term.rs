@@ -27,9 +27,14 @@ pub fn usable() -> bool {
     )
 }
 
-/// A terminal, a `TERM` that is set and not `dumb`, and no `CI` (an empty one is none).
+/// A terminal, a `TERM` that is not `dumb`, and no `CI` (an empty one is none). `TERM` must be set,
+/// except on Windows, whose consoles set none.
 pub fn usable_with(tty: bool, term: Option<&str>, ci: Option<&str>) -> bool {
-    tty && term.is_some_and(|t| !t.is_empty() && t != "dumb") && ci.is_none_or(str::is_empty)
+    let term = match term.filter(|t| !t.is_empty()) {
+        None => cfg!(windows),
+        Some(t) => t != "dumb",
+    };
+    tty && term && ci.is_none_or(str::is_empty)
 }
 
 /// The width zox draws at on a usable terminal, one column short of its edge; none in a pipe or
@@ -149,7 +154,9 @@ mod tests {
         let cases = [
             (true, Some("xterm"), None, true),
             (false, Some("xterm"), None, false),
-            (true, None, None, false),
+            // Windows consoles set no `TERM`.
+            (true, None, None, cfg!(windows)),
+            (true, Some(""), None, cfg!(windows)),
             (true, Some("dumb"), None, false),
             (true, Some("xterm"), Some("true"), false),
             (true, Some("xterm"), Some(""), true),

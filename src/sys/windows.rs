@@ -9,6 +9,7 @@ use std::io;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::process::{Child, Command};
@@ -20,7 +21,9 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetFileInformationByHandle,
 };
 use windows_sys::Win32::System::Console::{
-    CTRL_BREAK_EVENT, CTRL_C_EVENT, GetConsoleWindow, SetConsoleCtrlHandler,
+    CONSOLE_SCREEN_BUFFER_INFO, CTRL_BREAK_EVENT, CTRL_C_EVENT, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+    GetConsoleMode, GetConsoleScreenBufferInfo, GetConsoleWindow, GetStdHandle, STD_OUTPUT_HANDLE,
+    SetConsoleCtrlHandler, SetConsoleMode,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
@@ -271,12 +274,33 @@ pub fn end_by(_cause: StopCause) -> ! {
     std::process::exit(STATUS_CONTROL_C_EXIT as i32)
 }
 
+/// Whether stdout is a console, which is set here, once, to take escape codes. The mode stays set
+/// afterwards, as uv and cargo leave it, so colors written after the display ends still show.
 pub fn stdout_tty() -> bool {
-    false
+    static TTY: OnceLock<bool> = OnceLock::new();
+    // SAFETY: plain calls on the process's own stdout handle.
+    *TTY.get_or_init(|| unsafe {
+        let out = GetStdHandle(STD_OUTPUT_HANDLE);
+        let mut mode = 0;
+        GetConsoleMode(out, &mut mode) != 0
+            && SetConsoleMode(out, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0
+    })
 }
 
+/// The console window's (columns, rows).
 pub fn terminal_size() -> Option<(usize, usize)> {
-    None
+    // SAFETY: `info` is a plain struct of integers, filled by the call.
+    unsafe {
+        let mut info: CONSOLE_SCREEN_BUFFER_INFO = std::mem::zeroed();
+        if GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &mut info) == 0 {
+            return None;
+        }
+        let w = info.srWindow;
+        Some((
+            (w.Right - w.Left + 1) as usize,
+            (w.Bottom - w.Top + 1) as usize,
+        ))
+    }
 }
 
 /// Windows has no foreground job: zox may always change its console.
@@ -284,10 +308,11 @@ pub fn foreground() -> bool {
     true
 }
 
+/// Nothing to keep: the escapes `term` writes hide and show the cursor.
 pub struct Saved;
 
 pub fn save_terminal() -> Option<Saved> {
-    None
+    stdout_tty().then_some(Saved)
 }
 
 pub fn draw_mode(_saved: &Saved) {}
