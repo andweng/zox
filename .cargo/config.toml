@@ -1,0 +1,4 @@
+# Windows builds link the C runtime statically, so zox.exe runs without the Visual C++
+# redistributable installed.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
