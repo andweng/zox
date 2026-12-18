@@ -101,6 +101,12 @@ started.
 zox then exits by the signal it received, so a script that ran it stops as it would for the task
 itself.
 
+On Windows, commands share zox's console instead, so Ctrl+C reaches every task directly. Each
+task gets five seconds to exit, a second Ctrl+C ends them all at once, and `--fail-fast` ends them
+at once. Every command runs in a job of its own, so whatever it starts ends with it. zox then exits
+with the code a console program gets from Ctrl+C. [Use zox on Windows](how-to/windows.md) has
+the details.
+
 ## Output
 
 In a terminal, zox shows a live display: a row for each running task with the last lines of its

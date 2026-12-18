@@ -13,7 +13,7 @@ shows what zox does differently, measurements on a real project, and where tox a
 | Parallel runs | By default, from a shared pool of CPUs that each task reserves from | With `tox p` | With `-j`, for sessions that allow it |
 | uv | Built in, installing from `uv.lock` by default | Through the tox-uv plugin | Built in; installing from `uv.lock` takes `uv sync` in a session, or a plugin |
 | While it runs | A live display of the running tasks and their output, then a table of results | Each environment's output in turn; with `tox p`, a spinner, then the output of environments that failed | Each session's output in turn; with `-j`, each session's output when it finishes |
-| Platforms | Linux and macOS | Linux, macOS and Windows | Linux, macOS and Windows |
+| Platforms | Linux, macOS and Windows | Linux, macOS and Windows | Linux, macOS and Windows |
 
 **The plan.** zox prints one plan for the whole run you select: every task with its matrix values,
 the order dependencies impose, and each task's commands and environment. That plan is exactly what
@@ -88,7 +88,6 @@ seconds. nox exited at once and left all of its processes running.
 
 ## Where tox and nox are ahead
 
-- **Windows.** zox runs on Linux and macOS only. tox and nox run on Windows too.
 - **Plugins.** tox has a plugin system and many plugins to choose from, and a noxfile can do
   anything Python can. zox has no plugins: what its config can't say goes in a script that a task
   runs.

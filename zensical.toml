@@ -26,6 +26,7 @@ nav = [
     "how-to/installed-package.md",
     "how-to/options.md",
     "how-to/ci.md",
+    "how-to/windows.md",
   ] },
   { "Reference" = ["reference/configuration.md", "reference/cli.md", "reference/files.md"] },
   "concepts.md",

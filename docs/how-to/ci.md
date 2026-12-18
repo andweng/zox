@@ -72,6 +72,7 @@ every field.
 | `1` | At least one task failed, was blocked or was cancelled. |
 | `2` | zox hit an error of its own, such as a mistake in the config or a missing `uv.lock`. |
 | `128` + N | A signal stopped the run: `130` for SIGINT, `143` for SIGTERM. |
+| `0xC000013A` | On Windows, Ctrl+C or Ctrl+Break stopped the run; cmd and PowerShell show `-1073741510`. |
 
 Any code but `0` fails the step. A mistake in the config fails it before any task starts, since
 zox checks the whole plan first. [Exit codes](../reference/files.md#exit-codes) has the details.

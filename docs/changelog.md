@@ -2,6 +2,12 @@
 
 This page lists the changes in each release of zox, newest first.
 
+## Unreleased
+
+- Windows, from cmd, PowerShell and Git Bash: the live display in a console, Ctrl+C that reaches
+  every task, and each command in a job, so nothing it starts outlives it.
+  [Use zox on Windows](how-to/windows.md) covers what's different there.
+
 ## 0.1.0 (2026-12-17)
 
 The first release.

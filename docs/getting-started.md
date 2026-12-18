@@ -3,7 +3,7 @@
 This page takes you from nothing to a passing run of your own tasks: a linter, then a test suite
 on three Python versions. It takes about five minutes.
 
-You need [uv](https://docs.astral.sh/uv/) 0.8.0 or later, on Linux or macOS.
+You need [uv](https://docs.astral.sh/uv/) 0.8.0 or later, on Linux, macOS or Windows.
 
 ## Install zox
 

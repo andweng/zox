@@ -1,0 +1,5 @@
+[tool.zox.tasks.fetch-data]
+commands = [
+  { argv = ["sh", "scripts/fetch-data.sh"], unless = { host.os = "windows" } },
+  { argv = ["powershell", "-File", "scripts/fetch-data.ps1"], when = { host.os = "windows" } },
+]

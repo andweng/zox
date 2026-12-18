@@ -48,7 +48,8 @@ directory:
 ```
 
 The cache directory is `ZOX_CACHE_DIR` when that's set, else `$XDG_CACHE_HOME/zox` when that's
-an absolute path, else `~/.cache/zox`. `<name>` is the project directory's name and `<hash>` a
+an absolute path, else `~/.cache/zox`. On Windows it is `ZOX_CACHE_DIR` when that's set, else
+`%LOCALAPPDATA%\zox`. `<name>` is the project directory's name and `<hash>` a
 short hash of its full path with symbolic links resolved, so every path to a project finds the
 same entry, and two projects with the same name get their own. A project that moves gets a new
 entry; the old one stays until you remove it.
@@ -83,7 +84,7 @@ failed or a signal stopped it. It holds one object:
 | `reason` | Other field | When |
 |----------|-------------|------|
 | `"fail_fast"` | `task`: the ID of the task whose failure stopped the run | `--fail-fast` was given and a task failed. |
-| `"signal"` | `signal`: the signal's number, such as `2` for SIGINT | zox received SIGINT, SIGTERM or SIGHUP. |
+| `"signal"` | `signal`: the signal's number, such as `2` for SIGINT; on Windows, `2` for Ctrl+C and `21` for Ctrl+Break | zox received SIGINT, SIGTERM or SIGHUP; on Windows, Ctrl+C or Ctrl+Break. |
 
 Each entry of `tasks`:
 
@@ -211,11 +212,12 @@ zox passes your environment to every task command unchanged, apart from the vari
 | Variable | Value |
 |----------|-------|
 | `VIRTUAL_ENV` | The task's environment, `envs/<slug>` in the project's cache entry. |
-| `PATH` | The environment's `bin` directory, then the `PATH` the task would otherwise get. |
+| `PATH` | The environment's `bin` directory (`Scripts` on Windows), then the `PATH` the task would otherwise get. |
 | `UV_PROJECT_ENVIRONMENT` | The task's environment, so `uv run` and `uv sync` inside a task use it. |
 | `ZOX_TMPDIR` | `tmp/<slug>` in the project's cache entry, a directory of the task's own that persists between runs. |
 | `FORCE_COLOR`, `CLICOLOR_FORCE`, `PY_COLORS` | `1`, when zox colors its own output and the task doesn't set them, so tools that check for a terminal color theirs too. |
 | `COLUMNS` | The width left for task output, when zox runs in a terminal, unless the task is interactive or sets it. |
+| `PYTHONIOENCODING` | `utf-8` on Windows, unless the task sets it, so Python can write any character to zox's pipes. |
 
 A task's `env` and a command's `env` override inherited variables. They can't override
 `VIRTUAL_ENV`, `UV_PROJECT_ENVIRONMENT` or `ZOX_TMPDIR`, and a `PATH` they set still gets the
@@ -239,3 +241,4 @@ environment's `bin` in front.
 | `1` | At least one task failed, was blocked or was cancelled; or `zox cache clean` left an entry a run was using. |
 | `2` | zox hit an error of its own: in the config or the command line, a missing `uv.lock`, no `uv`, or a file of the run it couldn't write, such as `report.json`. A task whose log or manifest can't be written fails instead, with `1`. |
 | `128` + N | A signal stopped the run: `130` for Ctrl+C (SIGINT), `143` for SIGTERM, `129` for SIGHUP. zox ends by the same signal, after writing `report.json`, so a shell script stops just as it would for the task itself. |
+| `0xC000013A` | On Windows, Ctrl+C or Ctrl+Break stopped the run. cmd and PowerShell show it as `-1073741510`. It's the code a console program gets when Ctrl+C ends it, so a script that ran zox sees it was stopped. |
