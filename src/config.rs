@@ -422,7 +422,7 @@ pub fn parse(root: &Path) -> anyhow::Result<Project> {
         posargs: false,
     };
     let header = format!("{label}[{prefix}dev]");
-    let dev = dev(zox.dev).with_context(|| format!("in {header}"))?;
+    let dev = dev(zox.dev, header.clone()).with_context(|| format!("in {header}"))?;
     let mut p = Project {
         root: root.to_path_buf(),
         file,
@@ -468,7 +468,7 @@ pub fn parse(root: &Path) -> anyhow::Result<Project> {
 
 /// Parses `[dev]`, or an empty one: a family with no matrix, an editable install, no posargs,
 /// and none of `zox dev`'s own flag names as an option.
-fn dev(v: Option<toml::Value>) -> anyhow::Result<Dev> {
+fn dev(v: Option<toml::Value>, header: String) -> anyhow::Result<Dev> {
     let v = v.unwrap_or_else(|| toml::Value::Table(toml::Table::new()));
     let only: RawDev = v.clone().try_into()?;
     let mut raw: RawTask = v.try_into()?;
@@ -480,7 +480,7 @@ fn dev(v: Option<toml::Value>) -> anyhow::Result<Dev> {
     {
         bail!("option name {n:?} is zox dev's own flag; pick another name");
     }
-    let family = family(raw, &IndexMap::new(), "[dev]".into(), 0, false)?;
+    let family = family(raw, &IndexMap::new(), header, 0, false)?;
     if let Some((o, _)) = dev_sources(&family.options).next() {
         bail!("option {o}: a [dev] option can't default to a dev answer");
     }
@@ -718,7 +718,9 @@ impl Project {
             family: "dev".into(),
             params: BTreeMap::new(),
         };
-        let spec = self.resolve(&cell, &self.dev.family, options, &[], host, seen)?;
+        let spec = self
+            .resolve(&cell, &self.dev.family, options, &[], host, seen)
+            .with_context(|| format!("in {}", self.dev.family.header))?;
         Ok(DevTask {
             spec,
             uv_default_groups: self.dev.uv_default_groups,
@@ -1597,6 +1599,17 @@ mod tests {
             ));
             assert!(e.contains(n), "{n}: {e}");
         }
+    }
+
+    #[test]
+    fn dev_errors_name_the_dev_table() {
+        let dir = fixture("[tool.zox.dev]\ncommands = [[]]\n", true);
+        let p = parse(dir.path()).unwrap();
+        let e = p
+            .dev_task(BTreeMap::new(), &Host::current(), &mut Default::default())
+            .err()
+            .unwrap();
+        assert!(format!("{e:#}").contains("[tool.zox.dev]"), "{e:#}");
     }
 
     #[test]

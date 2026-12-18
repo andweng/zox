@@ -29,7 +29,8 @@ task reads it through a `{ dev = "NAME" }` default, where such an answer is an e
 value is.
 
 Outside `.zox/`, `zox dev` writes one file: when the `dev` table sets `python`, it writes the
-version it built with to `.python-version` in the project root, as `uv python pin` does. See
+version it built with to `.python-version` in the project root, as `uv python pin` does, unless
+`--path` built somewhere else. See
 [Set up a dev environment](../how-to/dev-env.md).
 
 A **slug** is a task or build ID made safe for a file name: characters other than letters,
@@ -245,7 +246,8 @@ environment's `bin` in front.
   which would override a choice zox makes: `UV_LOCKED`, `UV_FROZEN`, `UV_PYTHON`,
   `UV_NO_GROUP`, `UV_NO_DEV`, `UV_NO_EDITABLE`, `UV_NO_INSTALL_PROJECT`,
   `UV_NO_INSTALL_WORKSPACE`, `UV_PROJECT`, `UV_WORKING_DIR` and `VIRTUAL_ENV`. Task commands
-  still see them.
+  still see them. `zox dev`'s `uv sync` leaves them out too, except `UV_PYTHON` when the `dev`
+  table sets no `python`.
 
 ## Exit codes
 

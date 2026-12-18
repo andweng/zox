@@ -173,8 +173,8 @@ fn dev_reuses_saved_answers_and_a_flag_changes_one() {
     );
 }
 
-#[test]
-fn dev_pins_the_chosen_python() {
+/// `X.Y` of the Python uv finds, and `[dev]` lines that build with it.
+fn found_python() -> (String, String) {
     let find = Command::new("uv")
         .args(["python", "find"])
         .output()
@@ -189,10 +189,39 @@ fn dev_pins_the_chosen_python() {
         .unwrap()
         .trim()
         .to_string();
-    let dir = dev_project(
-        &format!("python = \"{{opt.py}}\"\noptions.py = {{ default = \"{xy}\" }}\n"),
-        true,
-    );
+    let lines = format!("python = \"{{opt.py}}\"\noptions.py = {{ default = \"{xy}\" }}\n");
+    (xy, lines)
+}
+
+#[test]
+fn dev_path_leaves_the_python_pin_alone() {
+    let (_, lines) = found_python();
+    let dir = dev_project(&lines, true);
+    let o = zox(dir.path(), &["dev", "--path", "other"]);
+    assert_eq!(code(&o), Some(0), "{}", stderr(&o));
+    assert!(!dir.path().join(".python-version").exists());
+    assert!(!stderr(&o).contains("Pinned"), "{}", stderr(&o));
+}
+
+#[test]
+fn dev_builds_with_the_shells_uv_python_when_dev_sets_none() {
+    let dir = dev_project("", true);
+    let o = command(env!("CARGO_BIN_EXE_zox"))
+        .arg("dev")
+        .current_dir(dir.path())
+        .env_remove("UV_PROJECT_ENVIRONMENT")
+        .env("UV_PYTHON", "3.0")
+        .env("UV_PYTHON_DOWNLOADS", "never")
+        .output()
+        .unwrap();
+    // uv got the shell's choice, which no Python meets, as a plain `uv sync` would.
+    assert_eq!(code(&o), Some(1), "{}", stderr(&o));
+}
+
+#[test]
+fn dev_pins_the_chosen_python() {
+    let (xy, lines) = found_python();
+    let dir = dev_project(&lines, true);
     let o = zox(dir.path(), &["dev"]);
     assert_eq!(code(&o), Some(0), "{}", stderr(&o));
     assert_eq!(

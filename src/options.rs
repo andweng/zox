@@ -224,6 +224,9 @@ fn value(
         // A source that yields anything sets a flag, except a saved answer, which is the value.
         let v = match (&d.kind, s) {
             (Kind::Flag, Source::Env(_) | Source::File(_)) => "true".into(),
+            (_, Source::Dev(_)) => check(&d.kind, &raw, &label).map_err(|e| {
+                anyhow!("{e}; `zox dev` saved it, so run `zox dev` to choose again")
+            })?,
             _ => check(&d.kind, &raw, &label)?,
         };
         return Ok((v, label));
@@ -637,6 +640,7 @@ present = { type = "flag", default = { file = "marker" } }
         saved(dir.path(), "[options]\ndevice = \"cu999\"\n");
         let e = err(run(&decl(DEVICE), &[], &[], dir.path()));
         assert!(e.contains("cu999") && e.contains("dev:device"), "{e}");
+        assert!(e.contains("run `zox dev` to choose again"), "{e}");
     }
 
     #[test]

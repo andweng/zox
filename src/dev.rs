@@ -49,6 +49,8 @@ pub fn main(args: &DevArgs, posargs: &[String]) -> anyhow::Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let host_venv = std::env::var_os("UV_PROJECT_ENVIRONMENT");
+    // `uv run` uses only this folder, so only a build there pins the Python.
+    let usual = target(None, &cwd, &root, host_venv.as_deref());
     let target = target(flags.path.as_deref(), &cwd, &root, host_venv.as_deref());
     let shown = target
         .strip_prefix(&cwd)
@@ -118,7 +120,13 @@ pub fn main(args: &DevArgs, posargs: &[String]) -> anyhow::Result<ExitCode> {
     let uv = rt
         .block_on(uv::discover(cancel))?
         .context("uv discovery was cancelled")?;
-    let inv = uv::dev_sync(&uv, spec, dev.uv_default_groups, &target);
+    let mut inv = uv::dev_sync(&uv, spec, dev.uv_default_groups, &target);
+    // Without `python`, build what a plain `uv sync`, and so the next `uv run`, would pick.
+    if let Some(v) = std::env::var("UV_PYTHON").ok().filter(|v| !v.is_empty())
+        && spec.python.is_none()
+    {
+        inv.env.push(("UV_PYTHON".into(), v));
+    }
     eprintln!("uv {}", inv.argv[1..].join(" "));
     // ponytail: Ctrl+C keeps the OS default (zox and the command both stop; 130, or 0xC000013A
     // on Windows), which is right for a foreground command. Install handlers if a command ever
@@ -135,7 +143,7 @@ pub fn main(args: &DevArgs, posargs: &[String]) -> anyhow::Result<ExitCode> {
         return Ok(ExitCode::from(1));
     }
 
-    if let Some(x) = &spec.python {
+    if let Some(x) = spec.python.as_ref().filter(|_| target == usual) {
         if pin(&root, x)? {
             eprintln!("Pinned Python {x} in .python-version");
         }

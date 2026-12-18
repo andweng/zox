@@ -312,8 +312,8 @@ task.
 
 `python`
 :   The Python to build with, often `"{opt.python}"`. zox then writes it to `.python-version`,
-    so `uv run` keeps the environment. Default: the one uv picks, from `.python-version` or
-    `requires-python`.
+    so `uv run` keeps the environment, unless `--path` built somewhere else. Default: the one uv
+    picks, from `UV_PYTHON`, `.python-version` or `requires-python`.
 
 `groups`
 :   Dependency groups to install. Leave it out to get uv's default groups (`dev`, or

@@ -90,10 +90,11 @@ which also points `uv run` there.
 When `python` is set, zox writes the version it built with to `.python-version`, as
 `uv python pin` does. Without the pin, the next `uv run` would see a different Python wanted and
 rebuild the environment, losing your extras. If your project commits `.python-version`, the change
-shows up in git.
+shows up in git. A `--path` build leaves the pin alone, since `uv run` doesn't use that folder.
 
-A `UV_PYTHON` in your shell beats `.python-version`. When it names another version, zox warns
-you that `uv run` will rebuild with it.
+A `UV_PYTHON` in your shell beats `.python-version`. If it names a different version from
+`python`, zox warns you that `uv run` will rebuild with it. Without `python`, zox builds with your
+`UV_PYTHON`, as `uv sync` would.
 
 ## Let tasks follow your answers
 
