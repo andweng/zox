@@ -34,10 +34,12 @@ jobs:
         run: cargo test --lib --test docs 2>&1 | cut -c1-2000
         shell: bash
       - name: Check links
-        # The 404 page links from the site root, which a file:// check can't resolve.
+        # The 404 page links from the site root, which a file:// check can't resolve. Each page's
+        # canonical link points at the deployed site, where a new page appears only after this
+        # check; the pages themselves are checked here as files.
         run: >-
           uvx linkchecker@10.6.0 --check-extern
-          --ignore-url='/404\.html$' site/index.html
+          --ignore-url='/404\.html$' --ignore-url='^https://zox\.sh/' site/index.html
 
   deploy:
     needs: check
