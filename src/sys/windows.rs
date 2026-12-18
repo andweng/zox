@@ -176,19 +176,20 @@ fn resume(pid: u32) -> io::Result<()> {
     }
 }
 
-/// Tears a command down once its leader has `exited` or the run was cancelled: the job is ended
-/// at once, except after a console Ctrl+C, which every command got too. Then they get GRACE to
-/// exit on their own, unless `stop` reaches `Kill`.
+/// Tears a command down once its leader has exited or the run was cancelled: the job is ended
+/// at once, except after a console Ctrl+C, which every command got too. Then whatever is left
+/// gets GRACE to exit on its own, unless `stop` reaches `Kill`, even when the leader's exit
+/// reached zox before the Ctrl+C did.
 pub async fn teardown(
     tree: Option<&Tree>,
     child: &mut Child,
     stop: &watch::Receiver<Stop>,
-    exited: bool,
+    _exited: bool,
 ) {
     let Some(t) = tree else {
         return;
     };
-    if !exited && interrupted() {
+    if interrupted() {
         let deadline = tokio::time::Instant::now() + GRACE;
         while tokio::time::Instant::now() < deadline
             && *stop.borrow() < Stop::Kill

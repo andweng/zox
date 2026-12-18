@@ -72,9 +72,9 @@ pub struct Host {
 impl Host {
     pub fn current() -> Host {
         Host {
-            env: std::env::vars_os()
-                .filter_map(|(k, v)| Some((crate::sys::env_name(k.to_str()?).into_owned(), v)))
-                .collect(),
+            env: crate::proc::by_name(
+                std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v))),
+            ),
             os: std::env::consts::OS.into(),
             arch: std::env::consts::ARCH.into(),
         }

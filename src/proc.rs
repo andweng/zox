@@ -18,12 +18,20 @@ use tokio::sync::watch;
 /// `ponytail:` variables whose name or value is not UTF-8 are dropped; carry `OsString`s through
 /// `Proc` if a real project needs one.
 pub fn host_env() -> BTreeMap<String, String> {
-    std::env::vars_os()
-        .filter_map(|(k, v)| {
-            let k = sys::env_name(k.to_str()?).into_owned();
-            Some((k, v.into_string().ok()?))
-        })
-        .collect()
+    by_name(
+        std::env::vars_os()
+            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))),
+    )
+}
+
+/// Variables keyed by their name as the platform compares names (upper-cased on Windows).
+pub(crate) fn by_name<V>(vars: impl IntoIterator<Item = (String, V)>) -> BTreeMap<String, V> {
+    let mut out = BTreeMap::new();
+    for (k, v) in vars {
+        // The first wins, as in Windows' own lookup when a name appears twice (`PATH`, `Path`).
+        out.entry(sys::env_name(&k).into_owned()).or_insert(v);
+    }
+    out
 }
 
 pub const GRACE: Duration = Duration::from_secs(5);
@@ -391,6 +399,17 @@ mod tests {
     #[cfg(unix)]
     use tokio::time::timeout;
     use tokio::time::{Instant, sleep};
+
+    #[test]
+    fn a_name_given_twice_keeps_its_first_value() {
+        // Windows' own lookup takes the first `PATH` of an environment that holds `Path` too.
+        let vars = [("PATH", "first"), ("Path", "second")].map(|(k, v)| (k.to_string(), v));
+        let m = by_name(vars);
+        match cfg!(windows) {
+            true => assert_eq!(m, BTreeMap::from([("PATH".to_string(), "first")])),
+            false => assert_eq!(m.len(), 2),
+        }
+    }
 
     fn sink(dir: &TempDir) -> Sink {
         let log = std::fs::File::create(dir.path().join("t.log")).unwrap();

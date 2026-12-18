@@ -375,6 +375,34 @@ fn the_cursor_comes_back_after_ctrl_c() {
 }
 
 #[test]
+fn leftovers_get_their_grace_when_the_command_exits_first_on_ctrl_c() {
+    // The command ends the instant Ctrl+C arrives, from the handler thread as a native program's
+    // default handler does; its child needs a second to clean up. Whether zox sees the command
+    // end or its own Ctrl+C first is a race, so several rounds.
+    let script = r#"import ctypes, os, subprocess, sys, time
+k = ctypes.windll.kernel32
+quit = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_ulong)(lambda event: k.ExitProcess(1))
+k.SetConsoleCtrlHandler(quit, True)
+subprocess.Popen([sys.executable, "-c", "import time\nopen('ready', 'w').close()\ntry:\n    time.sleep(60)\nexcept KeyboardInterrupt:\n    time.sleep(1)\n    open('cleaned', 'w').close()"])
+while not os.path.exists("ready"):
+    time.sleep(0.05)
+open("pid", "w").write(str(os.getpid()))
+time.sleep(60)"#;
+    for round in 1..=3 {
+        let dir = project(&py("quick", script));
+        let mut c = console(dir.path(), &["run", "quick"], 80, 30);
+        c.pid_in(&dir.path().join("pid"));
+        c.type_keys(b"\x03");
+        c.wait(zox::proc::GRACE + Duration::from_secs(5));
+        assert!(
+            dir.path().join("cleaned").exists(),
+            "round {round}: the child was ended before its grace: {}",
+            c.text()
+        );
+    }
+}
+
+#[test]
 fn nothing_started_is_left_after_ctrl_c() {
     let script = r#"import subprocess, sys, time
 subprocess.Popen([sys.executable, "-c", "import os, signal, time; signal.signal(signal.SIGINT, signal.SIG_IGN); open('pid', 'w').write(str(os.getpid())); time.sleep(60)"])
