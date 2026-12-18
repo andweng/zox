@@ -4,8 +4,9 @@
 use crate::cond::Host;
 use crate::config::{Cell, Project, add_builds};
 use crate::ir::{DependencyRef, InputProvenance, TaskGraph, TaskSpec, topo_order};
-use crate::options::{self, Kind};
+use crate::options::{self, Kind, OptDecl};
 use anyhow::{Context, bail};
+use indexmap::IndexMap;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 
@@ -82,46 +83,22 @@ pub fn request(
             let family = p
                 .cell(&t.name)
                 .map_or(t.name.as_str(), |c| c.family.as_str());
-            let decls = p.options(family);
-            let (name, inline) = match tok.strip_prefix("--").map(|o| o.split_once('=')) {
-                Some(Some((n, v))) => (n, Some(v.to_string())),
-                Some(None) => (&tok[2..], None),
-                None => ("", None),
-            };
             if tok == "--help" || tok == "-h" {
                 help = Some(family.to_string());
                 continue;
             }
-            let (name, value) = match (decls.get(name).map(|d| &d.kind), inline) {
-                (Some(_), Some(v)) => (name, v),
-                (Some(Kind::Flag), None) => (name, "true".into()),
-                (Some(_), None) => match it.next() {
-                    Some(v) if !v.starts_with('-') => (name, v.clone()),
-                    _ => bail!("--{name} needs a value; write --{name}=VALUE"),
-                },
-                (None, None)
-                    if name
-                        .strip_prefix("no-")
-                        .and_then(|n| decls.get(n))
-                        .is_some_and(|d| d.kind == Kind::Flag) =>
-                {
-                    (&name[3..], "false".into())
-                }
-                _ => {
-                    let shown = tok.split_once('=').map_or(tok.as_str(), |(n, _)| n);
-                    let hint = if OWN_FLAGS.contains(&name) {
-                        "; zox's own flags go before the first target"
-                    } else if !tok.starts_with("--") {
-                        "; arguments for the commands go after `--`"
-                    } else {
-                        ""
-                    };
-                    bail!(
-                        "task {family} has no option {shown} (see `zox run {family} --help`){hint}"
-                    );
-                }
+            let Some((name, value)) = option_flag(tok, &mut it, p.options(family))? else {
+                let shown = tok.split_once('=').map_or(tok.as_str(), |(n, _)| n);
+                let hint = if OWN_FLAGS.contains(&shown.strip_prefix("--").unwrap_or("")) {
+                    "; zox's own flags go before the first target"
+                } else if !tok.starts_with("--") {
+                    "; arguments for the commands go after `--`"
+                } else {
+                    ""
+                };
+                bail!("task {family} has no option {shown} (see `zox run {family} --help`){hint}");
             };
-            t.options.insert(name.to_string(), value);
+            t.options.insert(name, value);
         }
     }
     Ok(Request {
@@ -130,6 +107,38 @@ pub fn request(
         posargs,
         help,
     })
+}
+
+/// One of `decls` set by `tok`: `--NAME VALUE` (the value taken from `rest`), `--NAME=VALUE`,
+/// `--FLAG` or `--no-FLAG`. `None` when `tok` names no declared option.
+pub fn option_flag(
+    tok: &str,
+    rest: &mut std::slice::Iter<'_, String>,
+    decls: &IndexMap<String, OptDecl>,
+) -> anyhow::Result<Option<(String, String)>> {
+    let (name, inline) = match tok.strip_prefix("--").map(|o| o.split_once('=')) {
+        Some(Some((n, v))) => (n, Some(v.to_string())),
+        Some(None) => (&tok[2..], None),
+        None => return Ok(None),
+    };
+    let (name, value) = match (decls.get(name).map(|d| &d.kind), inline) {
+        (Some(_), Some(v)) => (name, v),
+        (Some(Kind::Flag), None) => (name, "true".into()),
+        (Some(_), None) => match rest.next() {
+            Some(v) if !v.starts_with('-') => (name, v.clone()),
+            _ => bail!("--{name} needs a value; write --{name}=VALUE"),
+        },
+        (None, None)
+            if name
+                .strip_prefix("no-")
+                .and_then(|n| decls.get(n))
+                .is_some_and(|d| d.kind == Kind::Flag) =>
+        {
+            (&name[3..], "false".into())
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some((name.to_string(), value)))
 }
 
 /// The plan to run: the roots the request picks, then their dependency

@@ -131,6 +131,27 @@ pub struct Wheel {
     pub sha256: String,
 }
 
+/// The `uv sync` that builds `zox dev`'s environment at `venv`: the project editable, and uv's
+/// default groups unless the `[dev]` table names its own.
+pub fn dev_sync(uv: &Uv, t: &TaskSpec, uv_default_groups: bool, venv: &Path) -> Invocation {
+    let es = &t.env_spec;
+    let mode = match es.mode {
+        EnvMode::Frozen => "--frozen",
+        _ => "--locked",
+    };
+    let mut argv = vec![path(&uv.bin), "sync".into(), mode.into()];
+    argv.extend(flags("--python", t.python.as_slice()));
+    if !uv_default_groups {
+        argv.push("--no-default-groups".into());
+        argv.extend(flags("--group", &es.groups));
+    }
+    argv.extend(flags("--extra", &es.extras));
+    Invocation {
+        argv,
+        env: vec![("UV_PROJECT_ENVIRONMENT".into(), path(venv))],
+    }
+}
+
 /// The `uv` calls that reconcile `t`'s venv with its request. `wheel` is the built wheel
 /// for a `wheel`-mode task, and `project` the `[project] name` it reinstalls.
 pub fn provision_plan(
@@ -378,7 +399,7 @@ pub fn env_id(m: &Manifest) -> String {
 }
 
 /// The environment for zox's own `uv` calls: the host's, minus `SCRUB`, plus `extra`.
-fn uv_env(
+pub(crate) fn uv_env(
     mut host: BTreeMap<String, String>,
     extra: &[(String, String)],
 ) -> BTreeMap<String, String> {
@@ -433,7 +454,7 @@ async fn run_uv(
     }
 }
 
-fn interpreter(venv: &Path) -> anyhow::Result<Interpreter> {
+pub(crate) fn interpreter(venv: &Path) -> anyhow::Result<Interpreter> {
     let file = venv.join("pyvenv.cfg");
     let cfg = std::fs::read_to_string(&file)
         .with_context(|| format!("cannot read {}", file.display()))?;
@@ -675,6 +696,39 @@ mod tests {
             );
         }
         invs.iter().map(|i| i.argv[1..].join(" ")).collect()
+    }
+
+    #[test]
+    fn dev_sync_argv() {
+        let argv = |body: &str, defaults: bool| {
+            let inv = dev_sync(&uv(), &task(body), defaults, Path::new(V));
+            assert_eq!(
+                inv.env,
+                [("UV_PROJECT_ENVIRONMENT".to_string(), V.to_string())]
+            );
+            inv.argv
+        };
+        let body = "package = \"editable\"\nenv_mode = \"frozen\"\npython = \"3.12\"\n\
+                    groups = [\"dev\"]\nextras = [\"a\"]";
+        assert_eq!(
+            argv(body, false),
+            [
+                U,
+                "sync",
+                "--frozen",
+                "--python",
+                "3.12",
+                "--no-default-groups",
+                "--group",
+                "dev",
+                "--extra",
+                "a"
+            ]
+        );
+        assert_eq!(
+            argv("package = \"editable\"", true),
+            [U, "sync", "--locked"]
+        );
     }
 
     #[test]
