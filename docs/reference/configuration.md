@@ -290,9 +290,12 @@ Each option takes these keys:
       to the next entry.
     - `{ file = "PATH" }` reads a file in the project, without its surrounding whitespace. A
       missing or empty file falls through.
+    - `{ dev = "NAME" }` reads the answer [`zox dev`](#dev-environment) last built with for its
+      option `NAME`, which must be declared in the `dev` table. Falls through when there is none.
 
     Required for every type but `flag`, which defaults to `false`. For a flag, an `env` source
-    turns it on when the variable is set and not empty, and a `file` source when the file exists.
+    turns it on when the variable is set and not empty, a `file` source when the file exists,
+    and a `dev` source reads the saved `true` or `false`.
 
 `help`
 :   One line, shown by `zox run TASK --help` and `zox list`.

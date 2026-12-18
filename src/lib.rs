@@ -4,6 +4,7 @@ pub mod cache;
 pub mod cli;
 pub mod cond;
 pub mod config;
+pub mod dev;
 pub mod exec;
 pub mod ir;
 pub mod options;

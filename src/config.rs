@@ -438,6 +438,11 @@ pub fn parse(root: &Path) -> anyhow::Result<Project> {
         let (matrix, all) = cells(&name, &raw).with_context(|| format!("in {header}"))?;
         let fam = family(raw, &matrix, header.clone(), line, true)
             .with_context(|| format!("in {header}"))?;
+        if let Some((o, n)) =
+            dev_sources(&fam.options).find(|(_, n)| !p.dev.family.options.contains_key(*n))
+        {
+            bail!("in {header}: option {o}: {{ dev = {n:?} }} names no [dev] option");
+        }
         let family = name;
         for params in all {
             let id = cell_id(&family, &params);
@@ -476,6 +481,9 @@ fn dev(v: Option<toml::Value>) -> anyhow::Result<Dev> {
         bail!("option name {n:?} is zox dev's own flag; pick another name");
     }
     let family = family(raw, &IndexMap::new(), "[dev]".into(), 0, false)?;
+    if let Some((o, _)) = dev_sources(&family.options).next() {
+        bail!("option {o}: a [dev] option can't default to a dev answer");
+    }
     for (i, cmd) in family.commands.iter().enumerate() {
         let mut tokens = cmd
             .argv
@@ -488,6 +496,16 @@ fn dev(v: Option<toml::Value>) -> anyhow::Result<Dev> {
     Ok(Dev {
         family,
         uv_default_groups: only.groups.is_none(),
+    })
+}
+
+/// Each option's `{ dev = "NAME" }` sources, as (option, NAME).
+fn dev_sources(options: &IndexMap<String, OptDecl>) -> impl Iterator<Item = (&str, &str)> {
+    options.iter().flat_map(|(o, d)| {
+        d.default.iter().filter_map(move |s| match s {
+            crate::options::Source::Dev(n) => Some((o.as_str(), n.as_str())),
+            _ => None,
+        })
     })
 }
 
@@ -1514,7 +1532,6 @@ mod tests {
         expected(toml::from_str::<W<T>>("v = \"zzz\"").err().unwrap())
     }
 
-    /// Every name the config language accepts has an entry in its section of the reference.
     #[test]
     fn dev_table_resolves_like_a_task() {
         let dir = fixture(
@@ -1582,6 +1599,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn dev_source_must_name_a_dev_option() {
+        let e =
+            load_err("[tool.zox.tasks.t.options]\nd = { default = [{ dev = \"nope\" }, \"x\"] }\n");
+        assert!(
+            e.contains("names no [dev] option") && e.contains("tasks.t"),
+            "{e}"
+        );
+        let dir = fixture(
+            "[tool.zox.dev.options]\nd = { default = \"x\" }\n\
+             [tool.zox.tasks.t.options]\nd = { default = [{ dev = \"d\" }, \"x\"] }\n",
+            true,
+        );
+        parse(dir.path()).unwrap();
+    }
+
+    #[test]
+    fn dev_options_cannot_read_dev_answers() {
+        let e = load_err("[tool.zox.dev.options]\nd = { default = [{ dev = \"d\" }, \"x\"] }\n");
+        assert!(e.contains("can't default to a dev answer"), "{e}");
+    }
+
+    /// Every name the config language accepts has an entry in its section of the reference.
     #[test]
     fn configuration_page_names_everything() {
         let page = include_str!("../docs/reference/configuration.md");

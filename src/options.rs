@@ -32,6 +32,8 @@ pub enum Source {
     Env(String),
     /// Project-relative, without `..`.
     File(PathBuf),
+    /// The answer `zox dev` saved for this `[dev]` option.
+    Dev(String),
 }
 
 #[derive(Deserialize)]
@@ -58,6 +60,7 @@ pub(crate) enum RawKind {
 pub(crate) struct RawSource {
     env: Option<String>,
     file: Option<PathBuf>,
+    dev: Option<String>,
 }
 
 /// Parses a task's `options` table.
@@ -120,17 +123,20 @@ fn source(kind: &Kind, v: &toml::Value) -> anyhow::Result<Source> {
         return Ok(Source::Lit(literal(kind, v)?));
     };
     let raw: RawSource = v.clone().try_into()?;
-    match (raw.env, raw.file) {
-        (Some(name), None) => Ok(Source::Env(name)),
+    match (raw.env, raw.file, raw.dev) {
+        (Some(name), None, None) => Ok(Source::Env(name)),
         // Only plain names: no `..`, no root such as `/x`, and on Windows no drive such as `C:x`.
-        (None, Some(p))
+        (None, Some(p), None)
             if p.components()
                 .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) =>
         {
             bail!("file {} must be a path inside the project", p.display())
         }
-        (None, Some(p)) => Ok(Source::File(p)),
-        _ => bail!("a default source is {{ env = \"NAME\" }} or {{ file = \"PATH\" }}"),
+        (None, Some(p), None) => Ok(Source::File(p)),
+        (None, None, Some(name)) => Ok(Source::Dev(name)),
+        _ => bail!(
+            "a default source is {{ env = \"NAME\" }}, {{ file = \"PATH\" }} or {{ dev = \"NAME\" }}"
+        ),
     }
 }
 
@@ -206,10 +212,18 @@ fn value(
                 Some(text) if !text.is_empty() => (text, format!("file:{}", p.display())),
                 _ => continue,
             },
+            // ponytail: each dev source re-reads the file; read it once per plan if that shows up.
+            Source::Dev(name) => match read(root, Path::new(crate::dev::SAVED), seen)? {
+                Some(text) => match crate::dev::parse(&text)?.options.remove(name) {
+                    Some(v) if !v.is_empty() => (v, format!("dev:{name}")),
+                    _ => continue,
+                },
+                None => continue,
+            },
         };
-        // A source that yields anything sets a flag.
-        let v = match d.kind {
-            Kind::Flag => "true".into(),
+        // A source that yields anything sets a flag, except a saved answer, which is the value.
+        let v = match (&d.kind, s) {
+            (Kind::Flag, Source::Env(_) | Source::File(_)) => "true".into(),
             _ => check(&d.kind, &raw, &label)?,
         };
         return Ok((v, label));
@@ -220,7 +234,7 @@ fn value(
     }
 }
 
-fn check(kind: &Kind, v: &str, label: &str) -> anyhow::Result<String> {
+pub(crate) fn check(kind: &Kind, v: &str, label: &str) -> anyhow::Result<String> {
     match kind {
         Kind::Str => Ok(v.into()),
         Kind::Flag if v == "true" || v == "false" => Ok(v.into()),
@@ -305,6 +319,7 @@ pub fn usage(decls: &IndexMap<String, OptDecl>) -> Vec<String> {
                         Source::Lit(v) => v.clone(),
                         Source::Env(n) => format!("env {n}"),
                         Source::File(p) => format!("file {}", p.display()),
+                        Source::Dev(n) => format!("dev {n}"),
                     })
                     .collect();
                 s.push_str(&format!(" [default: {}]", parts.join(", ")));
@@ -575,6 +590,66 @@ present = { type = "flag", default = { file = "marker" } }
         assert!(e.contains("no value"), "{e}");
     }
 
+    fn saved(dir: &Path, text: &str) {
+        fs::create_dir_all(dir.join(".zox")).unwrap();
+        fs::write(dir.join(crate::dev::SAVED), text).unwrap();
+    }
+
+    const DEVICE: &str =
+        r#"device = { choices = ["cpu", "cu130"], default = [{ dev = "device" }, "cpu"] }"#;
+
+    #[test]
+    fn dev_source_reads_saved_answers() {
+        let dir = TempDir::new().unwrap();
+        saved(dir.path(), "[options]\ndevice = \"cu130\"\n");
+        let r = run(&decl(DEVICE), &[], &[], dir.path());
+        assert!(r.1.files[Path::new(crate::dev::SAVED)].is_some());
+        assert_eq!(val(r, "device"), pair("cu130", "dev:device"));
+    }
+
+    #[test]
+    fn dev_source_falls_through_when_missing() {
+        let dir = TempDir::new().unwrap();
+        let r = run(&decl(DEVICE), &[], &[], dir.path());
+        assert_eq!(r.1.files[Path::new(crate::dev::SAVED)], None);
+        assert_eq!(val(r, "device"), pair("cpu", "default"));
+        saved(dir.path(), "[options]\nother = \"x\"\ndevice = \"\"\n");
+        assert_eq!(
+            val(run(&decl(DEVICE), &[], &[], dir.path()), "device"),
+            pair("cpu", "default")
+        );
+    }
+
+    #[test]
+    fn dev_source_flag_reads_false_literally() {
+        let dir = TempDir::new().unwrap();
+        saved(dir.path(), "[options]\ngpu = \"false\"\n");
+        let d = decl(r#"gpu = { type = "flag", default = [{ dev = "gpu" }] }"#);
+        assert_eq!(
+            val(run(&d, &[], &[], dir.path()), "gpu"),
+            pair("false", "dev:gpu")
+        );
+    }
+
+    #[test]
+    fn dev_source_bad_value_fails_closed() {
+        let dir = TempDir::new().unwrap();
+        saved(dir.path(), "[options]\ndevice = \"cu999\"\n");
+        let e = err(run(&decl(DEVICE), &[], &[], dir.path()));
+        assert!(e.contains("cu999") && e.contains("dev:device"), "{e}");
+    }
+
+    #[test]
+    fn dev_source_bad_toml_names_the_file() {
+        let dir = TempDir::new().unwrap();
+        saved(dir.path(), "options = 3\n");
+        let e = err(run(&decl(DEVICE), &[], &[], dir.path()));
+        assert!(
+            e.contains(".zox/dev.toml") && e.contains("delete it to be asked again"),
+            "{e}"
+        );
+    }
+
     #[test]
     fn usage_lines() {
         let d = decl(
@@ -582,6 +657,7 @@ present = { type = "flag", default = { file = "marker" } }
 check = { type = "flag", default = { env = "CI" }, help = "Check only" }
 device = { choices = ["cpu", "cu126"], default = [{ env = "D" }, "cpu"] }
 workers = { type = "int", default = 4 }
+gpu = { type = "flag", default = { dev = "gpu" } }
 "#,
         );
         assert_eq!(
@@ -590,6 +666,7 @@ workers = { type = "int", default = 4 }
                 "--[no-]check  Check only [default: env CI]",
                 "--device <cpu|cu126> [default: env D, cpu]",
                 "--workers <int> [default: 4]",
+                "--[no-]gpu [default: dev gpu]",
             ]
         );
     }
