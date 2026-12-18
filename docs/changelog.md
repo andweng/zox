@@ -7,6 +7,10 @@ This page lists the changes in each release of zox, newest first.
 - Windows, from cmd, PowerShell and Git Bash: the live display in a console, Ctrl+C that reaches
   every task, and each command in a job, so nothing it starts outlives it.
   [Use zox on Windows](how-to/windows.md) covers what's different there.
+- `zox dev`, which builds the project's `.venv` with `uv sync` from choices declared in a `dev`
+  table, asks for them on a terminal, remembers the answers in `.zox/dev.toml`, pins the Python,
+  and runs setup commands. Tasks can follow its answers with `{ dev = "NAME" }`.
+  [Set up a dev environment](how-to/dev-env.md) shows how.
 
 ## 0.1.0 (2026-12-17)
 

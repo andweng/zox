@@ -1,0 +1,14 @@
+[tool.zox.dev]  # what `zox dev` builds: the project editable, uv's default groups, and these
+python = "{opt.python}"
+extras = ["{opt.device}", "opencv", { add = ["onnx"], when = { opt.device = "cpu" }, else = ["onnx-{opt.device}"] }]
+commands = [["pre-commit", "install"]]
+
+[tool.zox.dev.options]
+python = { choices = ["3.11", "3.12", "3.13", "3.14"], default = "3.11", help = "Python version" }
+device = { choices = ["cpu", "cu126", "cu130"], default = [{ file = ".cuda-version" }, "cpu"], help = "PyTorch build" }
+
+[tool.zox.tasks.test]
+package = "editable"
+extras = ["{opt.device}"]
+options.device = { choices = ["cpu", "cu126", "cu130"], default = [{ dev = "device" }, "cpu"], help = "PyTorch build" }
+commands = [["pytest", "{posargs}"]]

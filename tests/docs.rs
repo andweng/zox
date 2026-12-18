@@ -355,6 +355,11 @@ fn examples_resolve() {
                 panic!("{name}, family {family}: {e:#}");
             }
         }
+        let (host, mut seen) = (zox::cond::Host::current(), Default::default());
+        let cli = std::collections::BTreeMap::new();
+        zox::options::resolve(p.dev_options(), &cli, dir.path(), &host, &mut seen)
+            .and_then(|opts| p.dev_task(opts, &host, &mut seen))
+            .unwrap_or_else(|e| panic!("{name}, [dev]: {e:#}"));
     }
 }
 

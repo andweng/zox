@@ -25,6 +25,7 @@ nav = [
     "how-to/versions.md",
     "how-to/installed-package.md",
     "how-to/options.md",
+    "how-to/dev-env.md",
     "how-to/ci.md",
     "how-to/windows.md",
   ] },

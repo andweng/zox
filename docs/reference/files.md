@@ -5,10 +5,11 @@ environment variables zox reads and sets, and its exit codes.
 
 ## The .zox directory
 
-zox keeps each run's logs, and the lock files that let runs share a project, in `.zox/` at the
-project root. The first run creates it with a `.gitignore` of `*`, so git ignores the whole
-directory; if you replace that `.gitignore` with your own, zox leaves it alone. You can delete
-`.zox/` whenever no run is in progress: the next run recreates what it needs.
+zox keeps each run's logs, the lock files that let runs share a project, and the answers
+`zox dev` last built with, in `.zox/` at the project root. The first run creates it with a
+`.gitignore` of `*`, so git ignores the whole directory; if you replace that `.gitignore` with
+your own, zox leaves it alone. You can delete `.zox/` whenever no run is in progress: the next run
+recreates what it needs, and the next `zox dev` asks its questions again.
 
 ```text
 .zox/
@@ -18,8 +19,18 @@ directory; if you replace that `.gitignore` with your own, zox leaves it alone. 
 │   ├── report.json
 │   └── <slug>.log            one log per task and per build
 ├── tree.lock                 held while anything reads the source tree
-└── locks/<slug>.lock         held while a task runs
+├── locks/<slug>.lock         held while a task runs
+└── dev.toml                  the answers `zox dev` last built with
 ```
+
+`dev.toml` holds one `[options]` table of option names and values, as text. `zox dev` reads it
+for answers it doesn't get as flags, and skips one its option no longer accepts, with a note. A
+task reads it through a `{ dev = "NAME" }` default, where such an answer is an error, as any bad
+value is.
+
+Outside `.zox/`, `zox dev` writes one file: when the `dev` table sets `python`, it writes the
+version it built with to `.python-version` in the project root, as `uv python pin` does. See
+[Set up a dev environment](../how-to/dev-env.md).
 
 A **slug** is a task or build ID made safe for a file name: characters other than letters,
 digits, `.`, `_` and `-` become `-`, and a short hash keeps IDs that differ only in those
