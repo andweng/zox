@@ -1,10 +1,12 @@
 # Builds and checks the docs site on every push and pull request. The deploy job publishes the site
-# to GitHub Pages from main, once the repository variable DEPLOY_DOCS is set to "true".
+# to GitHub Pages for each release tag (v*), so the site matches the zox on PyPI, or when run by
+# hand; both once the repository variable DEPLOY_DOCS is set to "true".
 name: docs
 
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -43,7 +45,9 @@ jobs:
 
   deploy:
     needs: check
-    if: github.ref == 'refs/heads/main' && vars.DEPLOY_DOCS == 'true'
+    if: >-
+      vars.DEPLOY_DOCS == 'true'
+      && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       pages: write
