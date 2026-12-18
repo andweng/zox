@@ -2,15 +2,17 @@
 
 This page lists the changes in each release of zox, newest first.
 
-## Unreleased
+## 0.2.0 (2026-12-18)
 
 - Windows, from cmd, PowerShell and Git Bash: the live display in a console, Ctrl+C that reaches
   every task, and each command in a job, so nothing it starts outlives it.
   [Use zox on Windows](how-to/windows.md) covers what's different there.
+- Wheels on PyPI for Windows on x64 and ARM64, so `uvx zox` works there.
 - `zox dev`, which builds the project's `.venv` with `uv sync` from choices declared in a `dev`
   table, asks for them on a terminal, remembers the answers in `.zox/dev.toml`, pins the Python,
   and runs setup commands. Tasks can follow its answers with `{ dev = "NAME" }`.
   [Set up a dev environment](how-to/dev-env.md) shows how.
+- Output lines that end in CRLF are shown and logged as plain lines, on every platform.
 
 ## 0.1.0 (2026-12-17)
 
