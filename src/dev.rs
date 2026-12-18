@@ -205,7 +205,7 @@ pub fn main(args: &DevArgs, posargs: &[String]) -> anyhow::Result<ExitCode> {
         true => String::new(),
         false => format!(
             " with {}; answers saved in {SAVED}",
-            pairs(&mut a.values.keys())
+            pairs(&mut decls.keys())
         ),
     };
     println!("Built {} (Python {version}){with}", python.display());
