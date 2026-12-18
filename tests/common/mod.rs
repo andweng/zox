@@ -32,6 +32,17 @@ pub const LOGS: &str = if cfg!(windows) {
     ".zox/logs/"
 };
 
+/// `dir` as zox sees it when run there: resolved where the OS resolves the current directory
+/// (macOS's temp dir is behind a symlink), and as given on Windows, which keeps 8.3 short names
+/// such as `RUNNER~1`.
+#[allow(dead_code)] // Not every test binary uses it.
+pub fn as_cwd(dir: &Path) -> std::path::PathBuf {
+    match cfg!(windows) {
+        true => dir.to_path_buf(),
+        false => zox::sys::real_path(dir).unwrap(),
+    }
+}
+
 /// The cache directory every test's zox uses, relative to its current directory.
 pub const CACHE: &str = "zox-cache";
 

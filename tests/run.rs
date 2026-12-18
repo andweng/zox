@@ -15,7 +15,7 @@ use tempfile::TempDir;
 mod common;
 #[cfg(unix)]
 use common::reports;
-use common::{LOGS, PYPROJECT, cache_entry, command, project, report};
+use common::{LOGS, PYPROJECT, as_cwd, cache_entry, command, project, report};
 
 fn zox(dir: &Path, args: &[&str]) -> Output {
     command(env!("CARGO_BIN_EXE_zox"))
@@ -39,7 +39,7 @@ fn builds_live_in_the_cache_not_the_project() {
         .collect();
     kept.sort();
     assert_eq!(kept, [".gitignore", "locks", "logs", "tree.lock"]);
-    // Resolved, as zox resolves its cwd: macOS's temp dir is behind a symlink.
+    // The entry records the resolved root: macOS's temp dir is behind a symlink.
     let real = zox::sys::real_path(dir.path()).unwrap();
     let entry = cache_entry(&real);
     assert_eq!(
@@ -59,7 +59,7 @@ fn builds_live_in_the_cache_not_the_project() {
         1
     );
     let r = report(dir.path());
-    let tmp = entry.join("tmp").join(&slug);
+    let tmp = cache_entry(&as_cwd(dir.path())).join("tmp").join(&slug);
     assert!(
         log(&r, "t").contains(&format!("tmp={}", tmp.display())),
         "{}",
@@ -687,7 +687,7 @@ fn run_from_a_subdirectory_uses_the_root() {
     let o = zox(&dir.path().join("src/demo"), &["run", "top", "sub"]);
     assert_eq!(code(&o), Some(0));
     let r = report(dir.path());
-    let root = zox::sys::real_path(dir.path()).unwrap();
+    let root = as_cwd(dir.path());
     assert!(log(&r, "top").contains(&format!("cwd={}\n", root.display())));
     assert!(log(&r, "sub").contains(&format!("cwd={}\n", root.join("src").display())));
 }
