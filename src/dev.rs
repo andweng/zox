@@ -1,15 +1,216 @@
 //! `zox dev`: builds the project's working environment from its `[dev]` table.
 
+use crate::cli::{Cli, DevArgs};
 use crate::cond::Host;
 use crate::ir::{InputProvenance, OptionValue};
 use crate::options::{self, Kind, OptDecl, check};
+use crate::{config, exec, proc, sys, template, term, uv};
 use anyhow::{Context, bail};
+use clap::CommandFactory;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, IsTerminal, Write};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+/// `zox dev`: works out the answers, builds the environment with `uv sync`, pins its Python,
+/// saves the answers and runs the setup commands. Chatter goes to stderr, the summary to stdout.
+pub fn main(args: &DevArgs, posargs: &[String]) -> anyhow::Result<ExitCode> {
+    if !posargs.is_empty() {
+        bail!("zox dev takes no arguments after `--`");
+    }
+    let cwd = std::env::current_dir()?;
+    let root = config::find_root(&cwd)?;
+    let p = config::parse(&root)?;
+    if p.cells().any(|c| c.family == "dev") {
+        bail!(
+            "this project has a task family named dev, which `zox dev` shadows; run it with `zox run dev`"
+        );
+    }
+    let decls = p.dev_options();
+    let mut flags = parse_flags(&args.options, decls)?;
+    flags.ask |= args.ask;
+    flags.path = flags.path.or_else(|| args.path.clone());
+    if flags.help {
+        let mut cli = Cli::command();
+        cli.build();
+        let help = cli.find_subcommand_mut("dev").expect("dev").render_help();
+        let lines: String = options::usage(decls)
+            .iter()
+            .map(|l| format!("  {l}\n"))
+            .collect();
+        match lines.is_empty() {
+            true => println!("{help}\n[dev] declares no options"),
+            false => print!("{help}\ndev options:\n{lines}"),
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let host_venv = std::env::var_os("UV_PROJECT_ENVIRONMENT");
+    let target = target(flags.path.as_deref(), &cwd, &root, host_venv.as_deref());
+    let shown = target
+        .strip_prefix(&cwd)
+        .unwrap_or(&target)
+        .display()
+        .to_string();
+    if running_inside(&std::env::current_exe()?, &target) {
+        bail!(
+            "zox is running from {shown}, the environment `zox dev` rebuilds\n  \
+             run it with uvx instead: uvx zox dev"
+        );
+    }
+    if !root.join("uv.lock").is_file() {
+        bail!("zox dev needs uv.lock in {}; run `uv lock`", root.display());
+    }
+    let interactive = std::io::stdin().is_terminal() && term::usable();
+    if flags.ask && !interactive {
+        bail!("--ask needs a terminal to ask on");
+    }
+    let (host, mut seen) = (Host::current(), InputProvenance::default());
+    let mut ask_one = |n: &str, d: &OptDecl, def: &OptionValue| {
+        ask(
+            &mut std::io::stdin().lock(),
+            &mut std::io::stderr(),
+            n,
+            d,
+            def,
+        )
+    };
+    let prompt: Option<Prompt> = match interactive {
+        true => Some(&mut ask_one),
+        false => None,
+    };
+    let saved = load(&root)?;
+    let a = answers(
+        decls,
+        &flags.options,
+        &saved,
+        flags.ask,
+        &root,
+        &host,
+        &mut seen,
+        prompt,
+    )?;
+    for n in &a.notes {
+        eprintln!("note: {n}");
+    }
+    let pairs = |names: &mut dyn Iterator<Item = &String>| {
+        names
+            .map(|k| format!("{k}={}", a.values[k].value))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    if !a.reused.is_empty() {
+        eprintln!(
+            "Using saved answers: {} (--ask to change)",
+            pairs(&mut a.reused.iter())
+        );
+    }
+    let dev = p.dev_task(a.values.clone(), &host, &mut seen)?;
+    let spec = &dev.spec;
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let (_never, cancel) = tokio::sync::watch::channel(proc::Stop::Run);
+    let uv = rt
+        .block_on(uv::discover(cancel))?
+        .context("uv discovery was cancelled")?;
+    let inv = uv::dev_sync(&uv, spec, dev.uv_default_groups, &target);
+    eprintln!("uv {}", inv.argv[1..].join(" "));
+    // ponytail: Ctrl+C keeps the OS default (zox and the command both stop; 130, or 0xC000013A
+    // on Windows), which is right for a foreground command. Install handlers if a command ever
+    // needs zox to outlive it.
+    let status = Command::new(&inv.argv[0])
+        .args(&inv.argv[1..])
+        .current_dir(&root)
+        .env_clear()
+        .envs(uv::uv_env(proc::host_env(), &inv.env))
+        .status()
+        .with_context(|| format!("cannot run {}", inv.argv[0]))?;
+    if !status.success() {
+        eprintln!("`uv sync` failed ({status}); nothing saved");
+        return Ok(ExitCode::from(1));
+    }
+
+    if let Some(x) = &spec.python {
+        if pin(&root, x)? {
+            eprintln!("Pinned Python {x} in .python-version");
+        }
+        if let Some(v) = std::env::var_os("UV_PYTHON").filter(|v| !v.is_empty() && v != x.as_str())
+        {
+            eprintln!(
+                "warning: UV_PYTHON={} in your shell wins over .python-version, so `uv run` will \
+                 rebuild {shown} with it",
+                v.to_string_lossy()
+            );
+        }
+    }
+    let options = a.values.iter().map(|(k, v)| (k.clone(), v.value.clone()));
+    store(
+        &root,
+        &Saved {
+            options: options.collect(),
+        },
+    )?;
+
+    let cpus = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    for (i, cmd) in spec.commands.iter().enumerate() {
+        let argv = cmd
+            .argv
+            .iter()
+            .map(|a| template::dispatch(a, cpus))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let env = exec::command_env(spec, cmd, cpus, &target, None, false, None)?;
+        let cwd = match cmd.cwd.as_ref().or(spec.cwd.as_ref()) {
+            Some(dir) => root.join(dir),
+            None => root.clone(),
+        };
+        let path = env.get("PATH").map(OsStr::new);
+        let Some(bin) = proc::which(Path::new(&argv[0]), path, &cwd) else {
+            eprintln!(
+                "{} not found in {shown}/{} or on PATH",
+                argv[0],
+                sys::VENV_BIN
+            );
+            return Ok(ExitCode::from(1));
+        };
+        eprintln!("{}", argv.join(" "));
+        let status = Command::new(bin)
+            .args(&argv[1..])
+            .current_dir(&cwd)
+            .env_clear()
+            .envs(&env)
+            .status()
+            .with_context(|| format!("cannot run {}", argv[0]))?;
+        let failed = match status.code() {
+            Some(c) if cmd.success_codes.contains(&c) => continue,
+            Some(c) => format!("command {} failed with exit code {c}", i + 1),
+            None => format!("command {} failed ({status})", i + 1),
+        };
+        if !cmd.allow_failure {
+            eprintln!("{failed}");
+            return Ok(ExitCode::from(1));
+        }
+        eprintln!("warning: {failed} (allowed)");
+    }
+
+    let python = Path::new(&shown)
+        .join(sys::VENV_BIN)
+        .join(format!("python{}", std::env::consts::EXE_SUFFIX));
+    let version = uv::interpreter(&target)?.version;
+    let with = match a.values.is_empty() {
+        true => String::new(),
+        false => format!(
+            " with {}; answers saved in {SAVED}",
+            pairs(&mut a.values.keys())
+        ),
+    };
+    println!("Built {} (Python {version}){with}", python.display());
+    Ok(ExitCode::SUCCESS)
+}
 
 /// Where `zox dev` keeps the answers it last built with, relative to the project root.
 pub const SAVED: &str = ".zox/dev.toml";

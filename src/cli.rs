@@ -23,6 +23,9 @@ pub enum Cmd {
     List,
     /// Print the exact plan `run` would execute.
     Graph(GraphArgs),
+    /// Build the project's dev environment (.venv by default) from the choices in [dev].
+    #[command(disable_help_flag = true)]
+    Dev(DevArgs),
     /// List or remove the environments zox has built for your projects.
     Cache {
         #[command(subcommand)]
@@ -69,6 +72,23 @@ pub struct RunArgs {
     /// Stream every output line with a task prefix instead of the live display.
     #[arg(long)]
     pub verbose: bool,
+}
+
+#[derive(Args)]
+pub struct DevArgs {
+    /// Build in DIR, this once, instead of .venv or $UV_PROJECT_ENVIRONMENT.
+    #[arg(long, value_name = "DIR")]
+    pub path: Option<PathBuf>,
+    /// Ask for every option again instead of reusing the answers saved in .zox/dev.toml.
+    #[arg(long)]
+    pub ask: bool,
+    /// The options [dev] declares (`zox dev --help` lists them).
+    #[arg(
+        trailing_var_arg = true,
+        allow_hyphen_values = true,
+        value_name = "--OPTION VALUE"
+    )]
+    pub options: Vec<String>,
 }
 
 #[derive(Args)]

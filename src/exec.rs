@@ -285,12 +285,12 @@ fn utf8(p: &Path) -> anyhow::Result<String> {
 
 /// The command environment: host, task `env`, command `env`, the color requests when zox
 /// colors, the terminal's `columns`, then the activated venv.
-fn command_env(
+pub(crate) fn command_env(
     t: &TaskSpec,
     cmd: &CommandSpec,
     cpus: usize,
     venv: &Path,
-    tmp: &Path,
+    tmp: Option<&Path>,
     color: bool,
     columns: Option<usize>,
 ) -> anyhow::Result<BTreeMap<String, String>> {
@@ -324,7 +324,9 @@ fn command_env(
     env.insert("PATH".into(), path);
     env.insert("VIRTUAL_ENV".into(), utf8(venv)?);
     env.insert("UV_PROJECT_ENVIRONMENT".into(), utf8(venv)?);
-    env.insert("ZOX_TMPDIR".into(), utf8(tmp)?);
+    if let Some(tmp) = tmp {
+        env.insert("ZOX_TMPDIR".into(), utf8(tmp)?);
+    }
     Ok(env)
 }
 
@@ -395,7 +397,7 @@ async fn task(
                 cmd,
                 cpus,
                 &venv,
-                &tmp,
+                Some(&tmp),
                 run.color,
                 match t.interactive {
                     true => None,
@@ -852,7 +854,7 @@ mod tests {
             &cmd,
             1,
             Path::new(r"C:\v"),
-            Path::new(r"C:\tmp"),
+            Some(Path::new(r"C:\tmp")),
             false,
             None,
         )

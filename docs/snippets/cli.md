@@ -12,6 +12,7 @@ zox <COMMAND>
 - [`zox run`](#zox-run): Run the selected tasks (the default command).
 - [`zox list`](#zox-list): List every task in declaration order.
 - [`zox graph`](#zox-graph): Print the exact plan `run` would execute.
+- [`zox dev`](#zox-dev): Build the project's dev environment (.venv by default) from the choices in [dev].
 - [`zox cache`](#zox-cache): List or remove the environments zox has built for your projects.
 
 ## `zox run`
@@ -48,6 +49,18 @@ zox graph [OPTIONS] [TARGET [OPTION]...]...
 - `TARGET [OPTION]...`: Task families or exact task IDs, each followed by its options (`TARGET --help` lists them); defaults to tasks with `default = true`. Arguments after `--` go to `{posargs}`.
 - `-m KEY=VALUE`: Matrix filter, repeatable: values for one key are ORed, keys are ANDed.
 - `--format FORMAT`: What to print: the plan as JSON, or its dependency graph as Graphviz DOT. Default: `json`. Values: `json`, `dot`.
+
+## `zox dev`
+
+Build the project's dev environment (.venv by default) from the choices in [dev].
+
+```text
+zox dev [OPTIONS] [--OPTION VALUE]...
+```
+
+- `--path DIR`: Build in DIR, this once, instead of .venv or $UV_PROJECT_ENVIRONMENT.
+- `--ask`: Ask for every option again instead of reusing the answers saved in .zox/dev.toml.
+- `--OPTION VALUE`: The options [dev] declares (`zox dev --help` lists them).
 
 ## `zox cache`
 

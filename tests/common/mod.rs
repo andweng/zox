@@ -87,6 +87,7 @@ pub fn project(tasks: &str) -> TempDir {
 }
 
 /// The only run's `report.json`.
+#[allow(dead_code)] // Not every test binary uses it.
 pub fn report(dir: &Path) -> Value {
     let runs = reports(dir);
     assert_eq!(runs.len(), 1, "{runs:#?}");
@@ -94,6 +95,7 @@ pub fn report(dir: &Path) -> Value {
 }
 
 /// Every run's `report.json`, in no particular order.
+#[allow(dead_code)]
 pub fn reports(dir: &Path) -> Vec<Value> {
     std::fs::read_dir(dir.join(".zox/logs"))
         .unwrap()
