@@ -2,6 +2,23 @@
 
 This page lists the changes in each release of zox, newest first.
 
+## Unreleased
+
+- `zox dev` asks its questions whenever its input and its error output are a terminal, so
+  `zox dev | tee log` asks, and `zox dev --ask > log` works.
+- `zox dev` notes a saved answer it can't use, and lists the saved answers it uses, before it
+  asks anything.
+- On a terminal, `zox dev` asks about an option that none of its defaults gives a value, instead
+  of stopping with an error.
+- `zox dev --help` and `zox dev` no longer crash when their output is closed early, as with
+  `zox dev --help | head -1`.
+- Wheels for Linux with musl, as on Alpine, on x86-64 and ARM64.
+  [Getting started](getting-started.md) lists the platforms zox has wheels for.
+- On Windows, a command no longer stays suspended when a debugger or security tool added a
+  thread to it before zox started it.
+- On Windows, the note that zox stopped reading a command's output names the command's job, not
+  a process group.
+
 ## 0.3.0 (2026-12-19)
 
 - Host tasks: `runtime = "host"` runs a task's commands with the programs already on the machine.

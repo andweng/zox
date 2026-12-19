@@ -169,9 +169,9 @@ pub(crate) fn code_text(c: i32) -> String {
     }
 }
 
-/// `cmd`'s output, or `None` if cancelled first. The command runs in its own process group,
-/// which is torn down (`terminate`) once its leader exits or the run is cancelled, so nothing
-/// it started outlives it.
+/// `cmd`'s output, or `None` if cancelled first. The command runs in a process group of its own,
+/// or a job on Windows, which is torn down once its leader exits or the run is cancelled, so
+/// nothing it started outlives it.
 pub async fn output(
     mut cmd: Command,
     mut cancel: watch::Receiver<Stop>,

@@ -242,8 +242,9 @@ A task's `env` and a command's `env` override inherited variables. They can't ov
 either, and a `PATH` they set still gets the environment's `bin` in front.
 
 `zox dev`'s commands get `VIRTUAL_ENV`, `PATH` and `UV_PROJECT_ENVIRONMENT` as a Python task's
-do, for the environment it built: `.venv`, or the folder `--path` names. On Windows they get
-`PYTHONIOENCODING` too. They get no `ZOX_TMPDIR`, `COLUMNS` or color variables.
+do, for the environment it built, which
+[Choose where it builds](../how-to/dev-env.md#choose-where-it-builds) describes. On Windows they
+get `PYTHONIOENCODING` too. They get no `ZOX_TMPDIR`, `COLUMNS` or color variables.
 
 ### Variables zox removes
 
