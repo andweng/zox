@@ -1,5 +1,6 @@
 # Checks formatting and lints, and runs the whole test suite on Linux, macOS and Windows, on every
-# push and pull request. The tests run real uv, which downloads the Pythons they ask for.
+# push and pull request. The tests run real uv, which downloads the Pythons they ask for, and
+# real Node, for the host tasks that run Node tools through npx.
 name: ci
 
 on:
@@ -38,6 +39,9 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.17"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.1"
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
