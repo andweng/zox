@@ -1,0 +1,26 @@
+# One pull request a week for the crates and one for the GitHub Actions, each with every update
+# in it, titled "[deps] ...". A release must be a week old first, so a bad one has time to be pulled.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      crates:
+        patterns: ["*"]
+    commit-message:
+      prefix: "[deps] "
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "[deps] "
