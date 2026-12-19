@@ -255,8 +255,8 @@ pub struct Answers {
 /// Asks for one option's value, given the value Enter keeps.
 pub type Prompt<'a> = &'a mut dyn FnMut(&str, &OptDecl, &OptionValue) -> anyhow::Result<String>;
 
-/// Each option's value: a flag, else a saved answer (unless `ask`), else the prompt's answer,
-/// else the option's own default.
+/// Each option's value: a flag, else a saved answer (unless `ask`, where it is the prompt's
+/// default), else the prompt's answer, else the option's own default.
 #[allow(clippy::too_many_arguments)]
 pub fn answers(
     decls: &IndexMap<String, OptDecl>,
@@ -268,8 +268,8 @@ pub fn answers(
     seen: &mut InputProvenance,
     prompt: Option<Prompt>,
 ) -> anyhow::Result<Answers> {
-    let (mut given, mut reused, mut notes) = (flags.clone(), vec![], vec![]);
-    for (name, d) in decls.iter().filter(|_| !ask) {
+    let (mut given, mut from_saved, mut notes) = (flags.clone(), vec![], vec![]);
+    for (name, d) in decls {
         let Some(v) = saved
             .options
             .get(name)
@@ -280,15 +280,17 @@ pub fn answers(
         match check(&d.kind, v, "saved") {
             Ok(v) => {
                 given.insert(name.clone(), v);
-                reused.push(name.clone());
+                from_saved.push(name.clone());
             }
             Err(e) => notes.push(format!("ignoring the saved answer {name} = {v:?}: {e}")),
         }
     }
     let mut values = options::resolve(decls, &given, root, host, seen)?;
-    for name in &reused {
+    for name in &from_saved {
         values.get_mut(name).expect("resolved").source = "saved".into();
     }
+    // Under `ask`, a saved answer is only what Enter keeps.
+    let reused = if ask { vec![] } else { from_saved };
     if let Some(prompt) = prompt {
         for (name, d) in decls {
             if flags.contains_key(name) || reused.contains(name) {
@@ -512,16 +514,24 @@ mod tests {
     }
 
     #[test]
-    fn answers_with_ask_skip_saved() {
-        let mut offered = None;
+    fn answers_with_ask_offer_the_saved_answer() {
+        let mut offered = vec![];
         let mut prompt = |_: &str, _: &OptDecl, v: &OptionValue| {
-            offered = Some(v.value.clone());
+            offered.push((v.value.clone(), v.source.clone()));
             Ok("cu126".to_string())
         };
         let a = run(&[], &[("device", "cu130")], true, Some(&mut prompt));
         assert_eq!(got(&a), ("cu126", "prompt"));
         assert!(a.reused.is_empty());
-        assert_eq!(offered.as_deref(), Some("cpu"));
+        let a = run(&[], &[("device", "cu999")], true, Some(&mut prompt));
+        assert_eq!(a.notes.len(), 1, "{:?}", a.notes);
+        assert_eq!(
+            offered,
+            [
+                ("cu130".into(), "saved".into()),
+                ("cpu".into(), "default".into())
+            ]
+        );
     }
 
     #[test]

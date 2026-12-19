@@ -2,6 +2,11 @@
 
 This page lists the changes in each release of zox, newest first.
 
+## Unreleased
+
+- `zox dev --ask` offers your saved answers: Enter keeps them, where it used to keep the option's
+  default.
+
 ## 0.2.0 (2026-12-18)
 
 - Windows, from cmd, PowerShell and Git Bash: the live display in a console, Ctrl+C that reaches

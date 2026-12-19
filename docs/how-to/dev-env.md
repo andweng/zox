@@ -70,7 +70,8 @@ $ zox dev
 Using saved answers: python=3.12 device=cu130 (--ask to change)
 ```
 
-A flag changes one answer and keeps the rest. `zox dev --ask` asks every question again.
+A flag changes one answer and keeps the rest. `zox dev --ask` asks every question again, and
+Enter keeps your saved answer.
 
 Without a terminal, as in CI or with input piped in, zox never asks: give flags, or let the
 defaults stand. `--ask` there is an error. In Git Bash, zox can ask only when Git Bash gives
