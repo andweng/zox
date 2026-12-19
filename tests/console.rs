@@ -25,7 +25,7 @@ use windows_sys::Win32::System::Threading::{
 
 #[allow(dead_code)]
 mod common;
-use common::{LOGS, alive, project, report};
+use common::{LOGS, alive, lone, project, report};
 
 /// The exit code of a console program ended by Ctrl+C.
 const CTRL_C_EXIT: u32 = 0xC000_013A;
@@ -414,4 +414,43 @@ time.sleep(60)"#;
     c.exited(zox::proc::GRACE + Duration::from_secs(5));
     // Before the console closes: closing it ends whatever is still attached, job or no job.
     assert!(gone(grandchild), "{grandchild} outlived zox");
+}
+
+/// A Node task `id` on Node 24.24.0 with `npm` (TOML list items) and `commands` (a TOML list).
+fn node(id: &str, npm: &str, commands: &str) -> String {
+    format!(
+        "[tasks.{id}]\nruntime = \"node\"\nnode = \"24.24.0\"\nnpm = [{npm}]\ncommands = {commands}\n"
+    )
+}
+
+#[test]
+fn node_task_runs_cmd_shim_with_awkward_args() {
+    let dir = lone(&node(
+        "md",
+        r#""markdownlint-cli2@0.25.0""#,
+        r#"[["markdownlint-cli2", "a b.md", "100%.md"]]"#,
+    ));
+    for f in ["a b.md", "100%.md"] {
+        std::fs::write(dir.path().join(f), "# T\n").unwrap();
+    }
+    let mut c = console(dir.path(), &["run", "md"], 80, 30);
+    assert_eq!(c.wait(Duration::from_secs(180)), 0, "{}", c.text());
+    let r = report(dir.path());
+    let log = std::fs::read_to_string(r["tasks"][0]["log"].as_str().unwrap()).unwrap();
+    assert!(log.contains("Linting: 2 file(s)"), "{log}");
+}
+
+#[test]
+fn ctrl_c_stops_a_node_task() {
+    let dir = lone(&node(
+        "spin",
+        r#""is-number@7.0.0""#,
+        r#"[["node", "-e", "require('fs').writeFileSync('pid', String(process.pid)); setInterval(() => {}, 1000)"]]"#,
+    ));
+    let mut c = console(dir.path(), &["run", "spin"], 80, 30);
+    let pid = c.pid_in(&dir.path().join("pid"));
+    c.type_keys(b"\x03");
+    let limit = zox::proc::GRACE + Duration::from_secs(5);
+    assert_eq!(c.wait(limit), CTRL_C_EXIT, "{}", c.text());
+    assert!(gone(pid), "node {pid} outlived zox");
 }
