@@ -308,10 +308,16 @@ fn node_matrix_builds_one_env_per_version() {
 
 #[test]
 fn node_task_in_cache_path_with_space() {
+    // A tool's bin, a shim (a .cmd file on Windows) under the spaced path, not only `node`.
     let (dir, cache) = (
-        lone(&node_task("n", IS7, NODE_VERSION)),
+        lone(&node_task(
+            "n",
+            r#""markdownlint-cli2@0.25.0""#,
+            r#"[["markdownlint-cli2", "README.md"]]"#,
+        )),
         TempDir::new().unwrap(),
     );
+    std::fs::write(dir.path().join("README.md"), "# T\n").unwrap();
     let spaced = cache.path().join("cache with space");
     let (code, r) = run(
         dir.path(),

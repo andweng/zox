@@ -437,7 +437,7 @@ fn node_task_runs_cmd_shim_with_awkward_args() {
     assert_eq!(c.wait(Duration::from_secs(180)), 0, "{}", c.text());
     let r = report(dir.path());
     let log = std::fs::read_to_string(r["tasks"][0]["log"].as_str().unwrap()).unwrap();
-    assert!(log.contains("Linting: 2 file(s)"), "{log}");
+    assert!(log.contains("Linting: 2 files"), "{log}");
 }
 
 #[test]
