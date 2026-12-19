@@ -983,11 +983,14 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 "#;
 
-    /// A temp project with `tasks` appended as `[tool.zox.tasks.*]` TOML.
+    /// A temp project with `tasks` appended as `[tool.zox.tasks.*]` TOML. Its `.python-version`
+    /// pins the Python uv picks while `python` stays unset: uv prefers a managed Python once one
+    /// is installed, so a test that installs one would otherwise switch the others' venvs midway.
     fn project(tasks: &str) -> TempDir {
         let dir = TempDir::new().unwrap();
         std::fs::create_dir_all(dir.path().join("src/demo")).unwrap();
         std::fs::write(dir.path().join("src/demo/__init__.py"), "").unwrap();
+        std::fs::write(dir.path().join(".python-version"), "3.12\n").unwrap();
         std::fs::write(
             dir.path().join("pyproject.toml"),
             format!("{PYPROJECT}\n{tasks}"),

@@ -27,15 +27,25 @@ fn dev_project(extra: &str, lock: bool) -> TempDir {
     dir
 }
 
-/// `zox ARGS` in `dir`, with no terminal on stdin and none of the host's uv choices.
+/// `zox ARGS` in `dir`, with no terminal on stdin and none of the host's uv choices. A binary
+/// copied just before stays open for writing in any child another test forked meanwhile, until
+/// that child execs, and Linux will not run it until then: so a busy binary is tried again.
 fn zox_in(bin: &Path, dir: &Path, args: &[&str]) -> Output {
-    command(bin)
-        .args(args)
-        .current_dir(dir)
-        .env_remove("UV_PROJECT_ENVIRONMENT")
-        .env_remove("UV_PYTHON")
-        .output()
-        .unwrap()
+    for _ in 0..100 {
+        let out = command(bin)
+            .args(args)
+            .current_dir(dir)
+            .env_remove("UV_PROJECT_ENVIRONMENT")
+            .env_remove("UV_PYTHON")
+            .output();
+        match out {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+            out => return out.unwrap(),
+        }
+    }
+    panic!("{} stayed busy for 2 s", bin.display())
 }
 
 fn zox(dir: &Path, args: &[&str]) -> Output {
