@@ -433,7 +433,9 @@ def run(args):
                        seconds=seconds, peak_pss=None, exit=code, valid=valid, cells=cells)
 
     if "memory" in only or "stop" in only:
-        for name in REAL:  # builds every environment; unmeasured
+        # Builds every environment, unmeasured; only memory uses zox-uncapped.
+        prepare = [n for n in REAL if "memory" in only or n in STOP]
+        for name in prepare:
             code, seconds, _ = timed(tool(REAL[name]), REAL_DIR.get(name, PORT), logs / f"prepare-{name}.log")
             print(f"prepared {name}: exit {code} in {seconds} s", flush=True)
     if "memory" in only:
