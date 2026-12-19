@@ -118,6 +118,11 @@ struct Shared {
     uv: Option<Uv>,
     /// Found only when the plan has a Node task.
     pnpm: Option<Pnpm>,
+    /// Held for each `pnpm install`: two at once can collide in pnpm's store, which links each
+    /// Node version's binary in a folder all installs share (on Windows, os error 32).
+    /// ponytail: one install at a time per run; another zox run's install can still collide, so
+    /// a lock file in zox's cache if that bites.
+    pnpm_turn: tokio::sync::Mutex<()>,
     root: PathBuf,
     /// This run's side of the source-tree lock: a wheel build takes it alone, provisioning
     /// shares it.
@@ -394,6 +399,11 @@ async fn task(
         },
         // A Node task reads nothing of the project to prepare: no tree lock, no build to wait for.
         Runtime::Node => {
+            let mut stop = cancel.clone();
+            let _turn = tokio::select! {
+                turn = run.pnpm_turn.lock() => turn,
+                Ok(_) = stop.wait_for(|s| *s > Stop::Run) => return Ok(Ran::of(Outcome::Cancelled)),
+            };
             let started = Instant::now();
             match pnpm::provision(run.pnpm(), t, &run.cache, sink, cancel.clone()).await? {
                 Some(id) => (
@@ -671,6 +681,7 @@ async fn execute(
     let shared = Arc::new(Shared {
         uv,
         pnpm,
+        pnpm_turn: Default::default(),
         root: root.to_path_buf(),
         tree: Arc::default(),
         tree_file: Default::default(),

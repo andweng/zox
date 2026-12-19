@@ -91,6 +91,8 @@ an older release, or ask for the tool to be exempted.
 ## Where pnpm keeps its store
 
 pnpm downloads each package once, into its store, and links it into each task's environment.
+Two installs at once can collide in the store, so a run installs one Node task at a time; the
+tasks' commands still run in parallel.
 That needs the store and zox's cache on one file system. When they aren't, as when
 `ZOX_CACHE_DIR` points at another disk, pnpm makes a store at the root of that file system, or
 inside each environment, where a reinstall downloads everything again. Set pnpm's store beside

@@ -260,7 +260,7 @@ fn mixed_graph_runs_in_order() {
 }
 
 #[test]
-fn two_node_tasks_install_at_once() {
+fn two_node_tasks_share_a_cold_store() {
     let store = TempDir::new().unwrap();
     let dir = lone(&format!(
         "{}{}",
@@ -274,6 +274,41 @@ fn two_node_tasks_install_at_once() {
     );
     assert_eq!(code, Some(0), "{r:#}");
     assert_eq!(env_id(&r, "a"), env_id(&r, "b"));
+}
+
+#[cfg(unix)]
+#[test]
+fn pnpm_installs_take_turns() {
+    // Two pnpm installs at once can collide in pnpm's store (on Windows, linking the Node
+    // binary both use), so a run installs one task at a time. This fake fails if they overlap.
+    use std::os::unix::fs::PermissionsExt;
+    let fake = TempDir::new().unwrap();
+    let bin = fake.path().join("pnpm");
+    let script = r#"#!/bin/sh
+[ "$1" = --version ] && { echo 12.30.1; exit 0; }
+mkdir "$ZOX_TEST_BUSY" || { echo "another install is running"; exit 1; }
+sleep 1
+mkdir -p node_modules/.pnpm/x@1.0.0 node_modules/.bin
+rmdir "$ZOX_TEST_BUSY"
+"#;
+    std::fs::write(&bin, script).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let commands = r#"[["sh", "-c", "true"]]"#;
+    let dir = lone(&format!(
+        "{}{}",
+        node_task("a", IS7, commands),
+        node_task("b", IS7, commands)
+    ));
+    let busy = fake.path().join("busy");
+    let (code, r) = run(
+        dir.path(),
+        &["run", "--parallel", "2", "a", "b"],
+        &[
+            ("ZOX_PNPM_BIN", bin.to_str().unwrap()),
+            ("ZOX_TEST_BUSY", busy.to_str().unwrap()),
+        ],
+    );
+    assert_eq!(code, Some(0), "{r:#}");
 }
 
 #[test]
