@@ -190,10 +190,27 @@ fn overrides_do_not_change_install() {
         ("pnpm_config_node_linker", "hoisted"),
         ("pnpm_config_lockfile", "false"),
         ("npm_config_production", "true"),
+        ("pnpm_config_enable_global_virtual_store", "true"),
+        ("pnpm_config_virtual_store_dir", "vstore"),
+        ("PNPM_CONFIG_MODULES_DIR", "mods"),
+        ("pnpm_config_virtual_store_type", "global"),
+        ("pnpm_config_virtual_store_only", "true"),
+        ("pnpm_config_enable_modules_dir", "false"),
     ];
     let (code, overridden) = run(b.path(), &["run", "lc"], &overrides);
     assert_eq!(code, Some(0), "{overridden:#}");
     assert_eq!(env_id(&plain, "lc"), env_id(&overridden, "lc"));
+    // pnpm's global config.yaml, which the workspace file must outrank.
+    let (c, home) = (lone(&toml), TempDir::new().unwrap());
+    std::fs::write(
+        home.path().join("config.yaml"),
+        "enableGlobalVirtualStore: true\nvirtualStoreType: global\nvirtualStoreDir: vstore\n",
+    )
+    .unwrap();
+    let home = home.path().to_str().unwrap();
+    let (code, global) = run(c.path(), &["run", "lc"], &[("PNPM_CONFIG_HOME", home)]);
+    assert_eq!(code, Some(0), "{global:#}");
+    assert_eq!(env_id(&plain, "lc"), env_id(&global, "lc"));
 }
 
 #[test]

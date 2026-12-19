@@ -16,8 +16,8 @@ pub const MIN_PNPM: (u64, u64, u64) = (12, 30, 0);
 pub const INSTALL_URL: &str = "https://pnpm.io/installation";
 
 /// `pnpm-workspace.yaml` in every Node environment: the settings that make what installs depend
-/// only on the task's pins. Install scripts stay off, and an unapproved one doesn't fail the
-/// install.
+/// only on the task's pins, and the layout zox reads from them. Install scripts stay off, and an
+/// unapproved one doesn't fail the install.
 pub const WORKSPACE: &str = "\
 resolutionMode: time-based
 strictDepBuilds: false
@@ -28,11 +28,17 @@ runtimeOnFail: download
 lockfile: true
 production: false
 pmOnFail: ignore
+nodeLinker: isolated
+virtualStoreType: project
+virtualStoreOnly: false
+enableModulesDir: true
+virtualStoreDir: node_modules/.pnpm
+modulesDir: node_modules
 ";
 
 /// Settings `WORKSPACE` fixes, as pnpm's and npm's variables spell them after their prefix: a
 /// user's variable would override the file.
-const FIXED: [&str; 11] = [
+const FIXED: [&str; 17] = [
     "resolution_mode",
     "strict_dep_builds",
     "dangerously_allow_all_builds",
@@ -44,6 +50,12 @@ const FIXED: [&str; 11] = [
     "pm_on_fail",
     "frozen_lockfile",
     "node_linker",
+    "enable_global_virtual_store",
+    "virtual_store_type",
+    "virtual_store_only",
+    "enable_modules_dir",
+    "virtual_store_dir",
+    "modules_dir",
 ];
 
 #[derive(Debug, Clone)]
@@ -163,6 +175,9 @@ pub fn inventory(env: &Path) -> anyhow::Result<Vec<String>> {
         if e.file_type()?.is_dir() && name.get(1..).is_some_and(|n| n.contains('@')) {
             names.push(name);
         }
+    }
+    if names.is_empty() {
+        bail!("pnpm installed no packages in {}", dir.display());
     }
     names.sort();
     Ok(names)
@@ -309,6 +324,12 @@ mod tests {
             "lockfile: true",
             "production: false",
             "pmOnFail: ignore",
+            "nodeLinker: isolated",
+            "virtualStoreType: project",
+            "virtualStoreOnly: false",
+            "enableModulesDir: true",
+            "virtualStoreDir: node_modules/.pnpm",
+            "modulesDir: node_modules",
         ] {
             assert!(WORKSPACE.lines().any(|l| l == line), "{line}");
         }
@@ -355,6 +376,17 @@ mod tests {
             inventory(dir.path()).unwrap(),
             ["@s+b@2.0.0", "is-number@7.0.0"]
         );
+    }
+
+    #[test]
+    fn inventory_fails_when_empty() {
+        // A layout pnpm left elsewhere, such as its global virtual store, leaves only the lock.
+        let dir = TempDir::new().unwrap();
+        let pnpm = dir.path().join("node_modules/.pnpm");
+        std::fs::create_dir_all(&pnpm).unwrap();
+        std::fs::write(pnpm.join("lock.yaml"), "").unwrap();
+        let err = inventory(dir.path()).unwrap_err().to_string();
+        assert!(err.contains("no packages"), "{err}");
     }
 
     #[test]

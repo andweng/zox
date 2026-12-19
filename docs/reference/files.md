@@ -266,7 +266,9 @@ environment's `bin` (or `node_modules/.bin`) in front. For Node and host tasks z
   every `pnpm_config_*` or `npm_config_*` variable, in any case, that sets one of the settings
   zox fixes: `resolution_mode`, `strict_dep_builds`, `dangerously_allow_all_builds`,
   `allow_builds`, `runtime`, `runtime_on_fail`, `lockfile`, `production`, `pm_on_fail`,
-  `frozen_lockfile` and `node_linker`. The rest of your pnpm configuration applies: registry,
+  `frozen_lockfile`, and the layout settings `node_linker`, `enable_global_virtual_store`,
+  `virtual_store_type`, `virtual_store_only`, `enable_modules_dir`, `virtual_store_dir` and
+  `modules_dir`. The rest of your pnpm configuration applies: registry,
   auth, proxy, store and Node mirror settings, and `minimumReleaseAge`. Task commands still see
   every variable.
 
