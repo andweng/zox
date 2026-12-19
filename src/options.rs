@@ -167,28 +167,59 @@ pub fn resolve(
     host: &Host,
     seen: &mut InputProvenance,
 ) -> anyhow::Result<BTreeMap<String, OptionValue>> {
+    resolve_with(decls, cli, root, host, seen, false)
+}
+
+/// As `resolve`, leaving out each option that no source gives a value, for `zox dev` to ask.
+pub fn resolve_known(
+    decls: &IndexMap<String, OptDecl>,
+    cli: &BTreeMap<String, String>,
+    root: &Path,
+    host: &Host,
+    seen: &mut InputProvenance,
+) -> anyhow::Result<BTreeMap<String, OptionValue>> {
+    resolve_with(decls, cli, root, host, seen, true)
+}
+
+fn resolve_with(
+    decls: &IndexMap<String, OptDecl>,
+    cli: &BTreeMap<String, String>,
+    root: &Path,
+    host: &Host,
+    seen: &mut InputProvenance,
+    known_only: bool,
+) -> anyhow::Result<BTreeMap<String, OptionValue>> {
     let mut out = BTreeMap::new();
     for (name, d) in decls {
-        let (value, source) =
-            value(d, cli.get(name), root, host, seen).with_context(|| format!("option {name}"))?;
-        out.insert(name.clone(), OptionValue { value, source });
+        let found = value(d, cli.get(name), root, host, seen)
+            .and_then(|v| match v {
+                None if !known_only => {
+                    bail!("no value: every default source is unset, empty, or missing")
+                }
+                v => Ok(v),
+            })
+            .with_context(|| format!("option {name}"))?;
+        if let Some((value, source)) = found {
+            out.insert(name.clone(), OptionValue { value, source });
+        }
     }
     Ok(out)
 }
 
+/// The option's value and its source, or `None` when no source gives one.
 fn value(
     d: &OptDecl,
     cli: Option<&String>,
     root: &Path,
     host: &Host,
     seen: &mut InputProvenance,
-) -> anyhow::Result<(String, String)> {
+) -> anyhow::Result<Option<(String, String)>> {
     if let Some(v) = cli {
-        return Ok((check(&d.kind, v, "cli")?, "cli".into()));
+        return Ok(Some((check(&d.kind, v, "cli")?, "cli".into())));
     }
     for s in &d.default {
         let (raw, label) = match s {
-            Source::Lit(v) => return Ok((v.clone(), "default".into())),
+            Source::Lit(v) => return Ok(Some((v.clone(), "default".into()))),
             Source::Env(name) => match host.var(name, seen) {
                 Some(v) if !v.is_empty() => {
                     let v = v
@@ -203,7 +234,7 @@ fn value(
                 Some(_) => {
                     // Keeps a content hash another option's read already recorded.
                     seen.files.entry(p.clone()).or_insert(Some(String::new()));
-                    return Ok(("true".into(), format!("file:{}", p.display())));
+                    return Ok(Some(("true".into(), format!("file:{}", p.display()))));
                 }
                 None => continue,
             },
@@ -229,12 +260,9 @@ fn value(
             })?,
             _ => check(&d.kind, &raw, &label)?,
         };
-        return Ok((v, label));
+        return Ok(Some((v, label)));
     }
-    match d.kind {
-        Kind::Flag => Ok(("false".into(), "default".into())),
-        _ => bail!("no value: every default source is unset, empty, or missing"),
-    }
+    Ok((d.kind == Kind::Flag).then(|| ("false".into(), "default".into())))
 }
 
 pub(crate) fn check(kind: &Kind, v: &str, label: &str) -> anyhow::Result<String> {

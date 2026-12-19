@@ -42,10 +42,10 @@ pub fn main(args: &DevArgs, posargs: &[String]) -> anyhow::Result<ExitCode> {
             .iter()
             .map(|l| format!("  {l}\n"))
             .collect();
-        match lines.is_empty() {
-            true => println!("{help}\n[dev] declares no options"),
-            false => print!("{help}\ndev options:\n{lines}"),
-        }
+        crate::emit(&match lines.is_empty() {
+            true => format!("{help}\n[dev] declares no options\n"),
+            false => format!("{help}\ndev options:\n{lines}"),
+        })?;
         return Ok(ExitCode::SUCCESS);
     }
     let host_venv = std::env::var_os("UV_PROJECT_ENVIRONMENT");
@@ -69,12 +69,19 @@ pub fn main(args: &DevArgs, posargs: &[String]) -> anyhow::Result<ExitCode> {
     if !root.join("uv.lock").is_file() {
         bail!("zox dev needs uv.lock in {}; run `uv lock`", root.display());
     }
-    let interactive = std::io::stdin().is_terminal() && term::usable();
+    // The questions go to stderr and the summary to stdout, so `zox dev | tee log` still asks.
+    let var = |k| std::env::var(k).ok();
+    let interactive = std::io::stdin().is_terminal()
+        && term::usable_with(
+            std::io::stderr().is_terminal(),
+            var("TERM").as_deref(),
+            var("CI").as_deref(),
+        );
     if flags.ask && !interactive {
         bail!("--ask needs a terminal to ask on");
     }
     let (host, mut seen) = (Host::current(), InputProvenance::default());
-    let mut ask_one = |n: &str, d: &OptDecl, def: &OptionValue| {
+    let mut ask_one = |n: &str, d: &OptDecl, def: Option<&OptionValue>| {
         ask(
             &mut std::io::stdin().lock(),
             &mut std::io::stderr(),
@@ -88,7 +95,7 @@ pub fn main(args: &DevArgs, posargs: &[String]) -> anyhow::Result<ExitCode> {
         false => None,
     };
     let saved = load(&root)?;
-    let a = answers(
+    let mut a = answers(
         decls,
         &flags.options,
         &saved,
@@ -96,22 +103,19 @@ pub fn main(args: &DevArgs, posargs: &[String]) -> anyhow::Result<ExitCode> {
         &root,
         &host,
         &mut seen,
-        prompt,
+        prompt.is_some(),
     )?;
     for n in &a.notes {
         eprintln!("note: {n}");
     }
-    let pairs = |names: &mut dyn Iterator<Item = &String>| {
-        names
-            .map(|k| format!("{k}={}", a.values[k].value))
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
     if !a.reused.is_empty() {
         eprintln!(
             "Using saved answers: {} (--ask to change)",
-            pairs(&mut a.reused.iter())
+            pairs(&a.values, &a.reused)
         );
+    }
+    if let Some(prompt) = prompt {
+        ask_all(&mut a, decls, prompt)?;
     }
     let dev = p.dev_task(a.values.clone(), &host, &mut seen)?;
     let spec = &dev.spec;
@@ -224,10 +228,13 @@ pub fn main(args: &DevArgs, posargs: &[String]) -> anyhow::Result<ExitCode> {
         true => String::new(),
         false => format!(
             " with {}; answers saved in {SAVED}",
-            pairs(&mut decls.keys())
+            pairs(&a.values, decls.keys())
         ),
     };
-    println!("Built {} (Python {version}){with}", python.display());
+    crate::emit(&format!(
+        "Built {} (Python {version}){with}\n",
+        python.display()
+    ))?;
     Ok(ExitCode::SUCCESS)
 }
 
@@ -261,13 +268,18 @@ pub struct Answers {
     pub values: BTreeMap<String, OptionValue>,
     pub reused: Vec<String>,
     pub notes: Vec<String>,
+    /// The options `ask_all` asks about, in order.
+    pub to_ask: Vec<String>,
 }
 
-/// Asks for one option's value, given the value Enter keeps.
-pub type Prompt<'a> = &'a mut dyn FnMut(&str, &OptDecl, &OptionValue) -> anyhow::Result<String>;
+/// Asks for one option's value, given the value Enter keeps, if any.
+pub type Prompt<'a> =
+    &'a mut dyn FnMut(&str, &OptDecl, Option<&OptionValue>) -> anyhow::Result<String>;
 
 /// Each option's value: a flag, else a saved answer (unless `ask`, where it is the prompt's
-/// default), else the prompt's answer, else the option's own default.
+/// default), else the option's own default; with `asking`, the rest are left for `ask_all`, and an
+/// option they include needs no value yet. Its notes and reused answers print before the
+/// questions.
 #[allow(clippy::too_many_arguments)]
 pub fn answers(
     decls: &IndexMap<String, OptDecl>,
@@ -277,7 +289,7 @@ pub fn answers(
     root: &Path,
     host: &Host,
     seen: &mut InputProvenance,
-    prompt: Option<Prompt>,
+    asking: bool,
 ) -> anyhow::Result<Answers> {
     let (mut given, mut from_saved, mut notes) = (flags.clone(), vec![], vec![]);
     for (name, d) in decls {
@@ -296,36 +308,56 @@ pub fn answers(
             Err(e) => notes.push(format!("ignoring the saved answer {name} = {v:?}: {e}")),
         }
     }
-    let mut values = options::resolve(decls, &given, root, host, seen)?;
+    let mut values = match asking {
+        true => options::resolve_known(decls, &given, root, host, seen)?,
+        false => options::resolve(decls, &given, root, host, seen)?,
+    };
     for name in &from_saved {
         values.get_mut(name).expect("resolved").source = "saved".into();
     }
     // Under `ask`, a saved answer is only what Enter keeps.
     let reused = if ask { vec![] } else { from_saved };
-    if let Some(prompt) = prompt {
-        for (name, d) in decls {
-            if flags.contains_key(name) || reused.contains(name) {
-                continue;
-            }
-            let value = prompt(name, d, &values[name])?;
-            values.insert(
-                name.clone(),
-                OptionValue {
-                    value,
-                    source: "prompt".into(),
-                },
-            );
-        }
-    }
+    let to_ask = match asking {
+        true => decls
+            .keys()
+            .filter(|n| !flags.contains_key(*n) && !reused.contains(n))
+            .cloned()
+            .collect(),
+        false => vec![],
+    };
     Ok(Answers {
         values,
         reused,
         notes,
+        to_ask,
     })
 }
 
+/// Asks about each option in `a.to_ask`; Enter keeps the value `answers` found, if any.
+pub fn ask_all(
+    a: &mut Answers,
+    decls: &IndexMap<String, OptDecl>,
+    prompt: Prompt,
+) -> anyhow::Result<()> {
+    for name in std::mem::take(&mut a.to_ask) {
+        let value = prompt(&name, &decls[&name], a.values.get(&name))?;
+        let source = "prompt".into();
+        a.values.insert(name, OptionValue { value, source });
+    }
+    Ok(())
+}
+
+/// `name=value` for each of `names`, space-separated.
+fn pairs<'a>(
+    values: &BTreeMap<String, OptionValue>,
+    names: impl IntoIterator<Item = &'a String>,
+) -> String {
+    let pair = |k: &String| format!("{k}={}", values[k].value);
+    names.into_iter().map(pair).collect::<Vec<_>>().join(" ")
+}
+
 /// `name  help [a/b/c] (default, from SOURCE): `.
-pub fn prompt_line(name: &str, d: &OptDecl, default: &OptionValue) -> String {
+pub fn prompt_line(name: &str, d: &OptDecl, default: Option<&OptionValue>) -> String {
     let mut s = format!("{name}  ");
     if let Some(h) = &d.help {
         s += &format!("{h} ");
@@ -335,6 +367,9 @@ pub fn prompt_line(name: &str, d: &OptDecl, default: &OptionValue) -> String {
         Kind::Flag => s += "[true/false] ",
         Kind::Str | Kind::Int => {}
     }
+    let Some(default) = default else {
+        return format!("{}: ", s.trim_end());
+    };
     let from = match default.source.as_str() {
         "default" => String::new(),
         src => format!(", from {}", src.split_once(':').map_or(src, |(_, x)| x)),
@@ -342,13 +377,13 @@ pub fn prompt_line(name: &str, d: &OptDecl, default: &OptionValue) -> String {
     format!("{s}({}{from}): ", default.value)
 }
 
-/// Asks on `out` until `input` gives a valid answer; Enter keeps `default`.
+/// Asks on `out` until `input` gives a valid answer; Enter keeps `default`, if there is one.
 pub fn ask(
     input: &mut dyn BufRead,
     out: &mut dyn Write,
     name: &str,
     d: &OptDecl,
-    default: &OptionValue,
+    default: Option<&OptionValue>,
 ) -> anyhow::Result<String> {
     loop {
         write!(out, "{}", prompt_line(name, d, default))?;
@@ -358,7 +393,10 @@ pub fn ask(
             bail!("no answer for {name}");
         }
         match line.trim() {
-            "" => return Ok(default.value.clone()),
+            "" => match default {
+                Some(d) => return Ok(d.value.clone()),
+                None => writeln!(out, "  {name} has no default: type an answer")?,
+            },
             a => match check(&d.kind, a, "the answer") {
                 Ok(v) => return Ok(v),
                 Err(e) => writeln!(out, "  {e}")?,
@@ -484,7 +522,7 @@ mod tests {
             options: map(saved),
         };
         let mut seen = InputProvenance::default();
-        answers(
+        let mut a = answers(
             &decls(),
             &map(flags),
             &saved,
@@ -492,9 +530,13 @@ mod tests {
             dir.path(),
             &host(&[]),
             &mut seen,
-            prompt,
+            prompt.is_some(),
         )
-        .unwrap()
+        .unwrap();
+        if let Some(prompt) = prompt {
+            ask_all(&mut a, &decls(), prompt).unwrap();
+        }
+        a
     }
 
     fn got(a: &Answers) -> (&str, &str) {
@@ -502,7 +544,7 @@ mod tests {
         (v.value.as_str(), v.source.as_str())
     }
 
-    fn never(_: &str, _: &OptDecl, _: &OptionValue) -> anyhow::Result<String> {
+    fn never(_: &str, _: &OptDecl, _: Option<&OptionValue>) -> anyhow::Result<String> {
         panic!("no prompt expected")
     }
 
@@ -527,7 +569,8 @@ mod tests {
     #[test]
     fn answers_with_ask_offer_the_saved_answer() {
         let mut offered = vec![];
-        let mut prompt = |_: &str, _: &OptDecl, v: &OptionValue| {
+        let mut prompt = |_: &str, _: &OptDecl, v: Option<&OptionValue>| {
+            let v = v.expect("a default");
             offered.push((v.value.clone(), v.source.clone()));
             Ok("cu126".to_string())
         };
@@ -561,8 +604,12 @@ mod tests {
             source: "default".into(),
         };
         assert_eq!(
-            prompt_line("device", &d["device"], &default),
+            prompt_line("device", &d["device"], Some(&default)),
             "device  PyTorch build [cpu/cu126/cu130] (cpu): "
+        );
+        assert_eq!(
+            prompt_line("device", &d["device"], None),
+            "device  PyTorch build [cpu/cu126/cu130]: "
         );
         let dir = TempDir::new().unwrap();
         let mut seen = InputProvenance::default();
@@ -575,7 +622,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            prompt_line("device", &d["device"], &v["device"]),
+            prompt_line("device", &d["device"], Some(&v["device"])),
             "device  PyTorch build [cpu/cu126/cu130] (cu130, from D): "
         );
     }
@@ -587,18 +634,22 @@ mod tests {
             value: "cpu".into(),
             source: "default".into(),
         };
-        let ask_with = |input: &str| {
+        let ask_from = |input: &str, default: Option<&OptionValue>| {
             let mut out = Vec::new();
             let r = ask(
                 &mut input.as_bytes(),
                 &mut out,
                 "device",
                 &d["device"],
-                &default,
+                default,
             );
             (r, String::from_utf8(out).unwrap())
         };
+        let ask_with = |input: &str| ask_from(input, Some(&default));
         assert_eq!(ask_with("\n").0.unwrap(), "cpu");
+        let (r, out) = ask_from("\ncu126\n", None);
+        assert_eq!(r.unwrap(), "cu126");
+        assert!(out.contains("device has no default"), "{out}");
         let (r, out) = ask_with("cu999\ncu126\n");
         assert_eq!(r.unwrap(), "cu126");
         assert!(out.contains("not one of"), "{out}");

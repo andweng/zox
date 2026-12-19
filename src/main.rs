@@ -1,6 +1,5 @@
 use clap::Parser;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
-use std::io::Write;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -8,7 +7,7 @@ use zox::cli::{CacheCmd, Cli, Cmd, Format, RunArgs, Selection};
 use zox::exec::{self, RunOpts};
 use zox::ir::TaskGraph;
 use zox::sched::Outcome;
-use zox::{config, select, term};
+use zox::{config, emit, select, term};
 
 fn main() -> ExitCode {
     match args().and_then(|(left, posargs)| run(parse(left)?, posargs)) {
@@ -132,15 +131,6 @@ fn run(cli: Cli, posargs: Vec<String>) -> anyhow::Result<ExitCode> {
         None => return run_tasks(&cli.run, posargs),
     }
     Ok(ExitCode::SUCCESS)
-}
-
-/// Writes `text` to stdout. A reader that has gone away (`zox list | head -1`) is not an error.
-fn emit(text: &str) -> anyhow::Result<()> {
-    let mut out = std::io::stdout().lock();
-    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
-        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
-        result => Ok(result?),
-    }
 }
 
 /// Removes the named projects' cache entries, or the current project's. Every name must have an

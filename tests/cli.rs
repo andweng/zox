@@ -138,7 +138,15 @@ fn dot_ids_are_not_rust_escaped() {
 #[test]
 fn closed_stdout_is_not_a_crash() {
     let dir = project(SPEC_EXAMPLE);
-    for args in [&["list"][..], &["graph"], &["graph", "--format", "dot"]] {
+    let all: [&[&str]; 6] = [
+        &["list"],
+        &["graph"],
+        &["graph", "--format", "dot"],
+        &["--help"],
+        &["run", "--help"],
+        &["dev", "--help"],
+    ];
+    for args in all {
         let mut child = Command::new(env!("CARGO_BIN_EXE_zox"))
             .args(args)
             .current_dir(dir.path())
