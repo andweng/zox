@@ -229,17 +229,17 @@ Git Bash script must spell the name in upper case, as `$PROGRAMFILES`.
 
 | Variable | Value |
 |----------|-------|
-| `VIRTUAL_ENV` | The task's environment, `envs/<slug>` in the project's cache entry. |
-| `PATH` | The environment's `bin` directory (`Scripts` on Windows), then the `PATH` the task would otherwise get. |
-| `UV_PROJECT_ENVIRONMENT` | The task's environment, so `uv run` and `uv sync` inside a task use it. |
+| `VIRTUAL_ENV` | A Python task's environment, `envs/<slug>` in the project's cache entry. zox leaves it alone for a host task. |
+| `PATH` | For a Python task, the environment's `bin` directory (`Scripts` on Windows), then the `PATH` the task would otherwise get. A host task gets that `PATH` unchanged. |
+| `UV_PROJECT_ENVIRONMENT` | A Python task's environment, so `uv run` and `uv sync` inside the task use it. zox leaves it alone for a host task. |
 | `ZOX_TMPDIR` | `tmp/<slug>` in the project's cache entry, a directory of the task's own that persists between runs. |
 | `FORCE_COLOR`, `CLICOLOR_FORCE`, `PY_COLORS` | `1`, when zox colors its own output and the task doesn't set them, so tools that check for a terminal color theirs too. |
 | `COLUMNS` | The width left for task output, when zox runs in a terminal, unless the task is interactive or sets it. |
 | `PYTHONIOENCODING` | `utf-8` on Windows, unless the task sets it, so Python can write any character to zox's pipes. |
 
 A task's `env` and a command's `env` override inherited variables. They can't override
-`VIRTUAL_ENV`, `UV_PROJECT_ENVIRONMENT` or `ZOX_TMPDIR`, and a `PATH` they set still gets the
-environment's `bin` in front.
+`ZOX_TMPDIR`. In a Python task they can't override `VIRTUAL_ENV` or `UV_PROJECT_ENVIRONMENT`
+either, and a `PATH` they set still gets the environment's `bin` in front.
 
 ### Variables zox removes
 

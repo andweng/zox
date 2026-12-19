@@ -1,0 +1,10 @@
+[tool.zox.tasks.markdownlint]
+runtime = "host"
+commands = [["npx", "--yes", "markdownlint-cli2@0.25.0", "*.md", "docs/**/*.md"]]
+
+[tool.zox.tasks.linkcheck]  # reaches the network, so it runs only when asked for
+runtime = "host"
+default = false
+commands = [
+  { argv = ["npx", "--yes", "markdown-link-check@3.15.0", "README.md", "CONTRIBUTING.md", "docs"], allow_failure = true },
+]
