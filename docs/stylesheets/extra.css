@@ -19,3 +19,35 @@
     width: 5rem;
   }
 }
+
+/* Why zox's cold and warm run charts, which benchmarks/dataeval.py writes: one color per tool,
+   stepped for each scheme, with the theme's inks for text and rules. */
+.bench-chart {
+  --tool-1: #257de0;
+  --tool-2: #f47230;
+  --tool-3: #00b894;
+  max-width: 24rem;
+}
+[data-md-color-scheme="slate"] .bench-chart {
+  --tool-1: #338ced;
+  --tool-2: #e76624;
+  --tool-3: #00a888;
+}
+.bench-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-size: 12px;
+}
+.bench-chart text {
+  fill: var(--md-default-fg-color--light);
+}
+.bench-chart .grid {
+  stroke: var(--md-default-fg-color--lightest);
+}
+.bench-chart .base {
+  stroke: var(--md-default-fg-color--lighter);
+}
+.bench-chart path:hover {
+  opacity: 0.8;
+}

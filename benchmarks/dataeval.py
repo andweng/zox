@@ -6,7 +6,7 @@
 
     uv run benchmarks/dataeval.py setup [--zox PATH]   # clone dataeval, apply the zox port, install the pinned tools
     uv run benchmarks/dataeval.py run [--reps N] [--only SCENARIO ...]
-    uv run benchmarks/dataeval.py report               # write docs/snippets/benchmarks/SCENARIO.md
+    uv run benchmarks/dataeval.py report               # write docs/snippets/benchmarks/{cold,warm,memory,stop}.md
 
 Scenarios:
 
@@ -524,6 +524,42 @@ def chart(title, label, tools, values):
     ]
 
 
+def columns(label, groups, tools, values):
+    """An SVG chart of grouped columns, one group per mode and one column per tool, on an axis that
+    starts at 0, so lengths compare as the numbers do. Mermaid draws a second bar series over the
+    first, hence SVG. values[t][g] is tool t's median in group g. The site's stylesheet colors each
+    tool for the light and dark schemes; hovering a column names its tool and value."""
+    w, h, left, top_y, base, bar, gap = 480, 224, 36, 30, 196, 24, 2
+    hi = max(max(v) for v in values)
+    step = 10 ** math.floor(math.log10(hi)) / 2
+    top = math.ceil(hi / step) * step
+    y = lambda v: base - (base - top_y) * v / top
+    out = [f'<div class="bench-chart"><svg viewBox="0 0 {w} {h}" role="img" aria-label="{label}">',
+           '<text x="0" y="12">Median seconds</text>']
+    for i in range(round(top / step) + 1):
+        v, kind = i * step, "base" if i == 0 else "grid"
+        out += [f'<line class="{kind}" x1="{left}" x2="{w}" y1="{y(v):.1f}" y2="{y(v):.1f}"/>',
+                f'<text x="{left - 6}" y="{y(v) + 4:.1f}" text-anchor="end">{v:g}</text>']
+    for k, t in enumerate(tools):
+        x, slot = w - 52 * (len(tools) - k), ("zox", "tox", "nox").index(t) + 1
+        out += [f'<rect x="{x}" y="3" width="10" height="10" rx="2" style="fill: var(--tool-{slot})"/>',
+                f'<text x="{x + 15}" y="12">{t}</text>']
+    band = (w - left) / len(groups)
+    width = len(tools) * (bar + gap) - gap
+    for g, group in enumerate(groups):
+        x0 = left + band * g + (band - width) / 2
+        out.append(f'<text x="{left + band * (g + 0.5):.1f}" y="{base + 18}" text-anchor="middle">{group}</text>')
+        for k, t in enumerate(tools):
+            x, top_v, slot = x0 + k * (bar + gap), y(values[k][g]), ("zox", "tox", "nox").index(t) + 1
+            r = min(4, base - top_v)
+            # A 4px round at the value's end, square at the baseline.
+            d = (f"M{x:.1f},{base} V{top_v + r:.1f} a{r:.1f},{r:.1f} 0 0 1 {r:.1f},{-r:.1f} "
+                 f"H{x + bar - r:.1f} a{r:.1f},{r:.1f} 0 0 1 {r:.1f},{r:.1f} V{base} Z")
+            out.append(f'<path d="{d}" style="fill: var(--tool-{slot})"><title>{t}, {group.lower()}: '
+                       f'{values[k][g]:.1f} s</title></path>')
+    return out + ["</svg></div>"]
+
+
 def header(r):
     v, m = r["versions"], r["machine"]
     return (
@@ -536,21 +572,26 @@ def header(r):
 def report(_):
     rows = load()
     SNIPPETS.mkdir(parents=True, exist_ok=True)
-    for scenario in SCENARIOS:
-        rs = latest(rows, scenario)
-        if not rs:
+    for name in ("cold", "warm", "memory", "stop"):
+        names = [f"{name}-serial", f"{name}-parallel"] if name in ("cold", "warm") else [name]
+        sets = [latest(rows, s) for s in names]
+        if not all(sets):
             continue
+        if len({rs[0]["batch"] for rs in sets}) > 1:
+            print(f"skipped {name}.md: its scenarios ran in different batches; rerun them together")
+            continue
+        rs = [r for s in sets for r in s]
         tools = [t for t in ("zox", "zox-uncapped", "tox", "nox") if any(r["tool"] == t for r in rs)]
         by = {t: [r for r in rs if r["tool"] == t] for t in tools}
-        rerun = f"Rerun it with `uv run benchmarks/dataeval.py run --only {scenario}`."
+        rerun = f"Rerun it with `uv run benchmarks/dataeval.py run --only {' '.join(names)}`."
         lines = [header(rs[0]), ""]
-        if scenario == "stop":
+        if name == "stop":
             lines += ["| Tool | Exits after | Descendants alive after 2 s | After 30 s |", "| --- | ---: | ---: | ---: |"]
             for t in tools:
                 r = by[t][-1]
                 took = "did not exit" if r["seconds"] is None else f"{r['seconds']:.1f} s"
                 lines.append(f"| {t} | {took} | {r['alive_2s']} of {r['descendants']} | {r['alive_30s']} of {r['descendants']} |")
-        elif scenario == "memory":
+        elif name == "memory":
             lines += ["| Tool | Median time | Range | Median peak memory | Range | Runs |", "| --- | ---: | ---: | ---: | ---: | ---: |"]
             peaks = []
             for t in tools:
@@ -562,16 +603,15 @@ def report(_):
             shown = [(t, p) for t, p in zip(tools, peaks) if t not in LABELS]
             lines += [""] + chart("Peak memory on 8 CPUs (median)", "GiB", *map(list, zip(*shown)))
         else:
-            lines += ["| Tool | Median | Range | Runs |", "| --- | ---: | ---: | ---: |"]
+            lines += ["| Tool | Serial median | Range | Parallel median | Range |", "| --- | ---: | ---: | ---: | ---: |"]
             meds = []
             for t in tools:
-                s = spread([r["seconds"] for r in by[t]], "s")
-                meds.append(statistics.median(r["seconds"] for r in by[t]))
-                lines.append(f"| {t} | {s[0]} | {s[1]} | {len(by[t])} |")
-            temp, mode = scenario.split("-")
-            lines += [""] + chart(f"{temp.capitalize()}, {mode} (median)", "Seconds", tools, meds)
-        (SNIPPETS / f"{scenario}.md").write_text("\n".join(lines + ["", rerun, ""]))
-        print(f"wrote {SNIPPETS / f'{scenario}.md'}")
+                secs = [[r["seconds"] for r in s if r["tool"] == t] for s in sets]
+                meds.append([statistics.median(v) for v in secs])
+                lines.append(f"| {t} | {' | '.join(c for v in secs for c in spread(v, 's'))} |")
+            lines += [""] + columns(f"{name.capitalize()} runs: median seconds", ["Serial", "Parallel"], tools, meds)
+        (SNIPPETS / f"{name}.md").write_text("\n".join(lines + ["", rerun, ""]))
+        print(f"wrote {SNIPPETS / f'{name}.md'}")
 
 
 if __name__ == "__main__":
