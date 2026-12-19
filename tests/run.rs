@@ -13,11 +13,9 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 mod common;
+use common::{LOGS, PYPROJECT, as_cwd, cache_entry, command, project, report, wait};
 #[cfg(unix)]
-#[cfg(unix)]
-use common::kill;
-use common::{LOGS, PYPROJECT, as_cwd, cache_entry, command, project, report};
-use common::{reports, wait};
+use common::{kill, reports};
 
 fn zox(dir: &Path, args: &[&str]) -> Output {
     command(env!("CARGO_BIN_EXE_zox"))
