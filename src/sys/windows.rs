@@ -22,8 +22,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Console::{
     CONSOLE_SCREEN_BUFFER_INFO, CTRL_BREAK_EVENT, CTRL_C_EVENT, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
-    GetConsoleMode, GetConsoleScreenBufferInfo, GetConsoleWindow, GetStdHandle, STD_OUTPUT_HANDLE,
-    SetConsoleCtrlHandler, SetConsoleMode,
+    GetConsoleMode, GetConsoleScreenBufferInfo, GetConsoleWindow, GetStdHandle, STD_ERROR_HANDLE,
+    STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler, SetConsoleMode,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
@@ -144,7 +144,7 @@ pub fn adopt(child: &Child, _interactive: bool) -> io::Result<Option<Tree>> {
     started.map(Some)
 }
 
-/// Resumes `pid`, which was started suspended: Ok once any of its threads resumed.
+/// Resumes `pid`, which was started suspended: Ok once a thread that was suspended resumed.
 /// `ponytail:` snapshots every thread on the machine per command; `NtResumeProcess` if that ever
 /// shows up in a profile.
 fn resume(pid: u32) -> io::Result<()> {
@@ -157,28 +157,39 @@ fn resume(pid: u32) -> io::Result<()> {
         let mut entry: THREADENTRY32 = std::mem::zeroed();
         entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
         let mut more = Thread32First(snapshot, &mut entry) != 0;
-        let mut resumed = Err(io::Error::other("cannot find the command's thread"));
+        let (mut resumed, mut error) = (false, None);
         // Every thread of the process, not the first listed: a debugger or a security tool may
-        // have added one already. Resuming a running thread changes nothing.
+        // have added one already. Resuming a running thread changes nothing, and doesn't count:
+        // its previous suspend count is 0.
         while more {
             if entry.th32OwnerProcessID == pid {
                 let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
-                let this = if thread.is_null() {
+                let count = if thread.is_null() {
                     Err(io::Error::last_os_error())
                 } else {
                     let count = ResumeThread(thread);
                     let e = io::Error::last_os_error();
                     CloseHandle(thread);
-                    if count == u32::MAX { Err(e) } else { Ok(()) }
+                    if count == u32::MAX { Err(e) } else { Ok(count) }
                 };
-                if resumed.is_err() {
-                    resumed = this;
+                match count {
+                    Err(e) => {
+                        error.get_or_insert(e);
+                    }
+                    Ok(0) => {}
+                    Ok(_) => resumed = true,
                 }
             }
             more = Thread32Next(snapshot, &mut entry) != 0;
         }
         CloseHandle(snapshot);
-        resumed
+        match (resumed, error) {
+            (true, _) => Ok(()),
+            (false, Some(e)) => Err(e),
+            (false, None) => Err(io::Error::other(
+                "cannot find the command's suspended thread",
+            )),
+        }
     }
 }
 
@@ -292,6 +303,18 @@ pub fn stdout_tty() -> bool {
         GetConsoleMode(out, &mut mode) != 0
             && SetConsoleMode(out, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0
     })
+}
+
+/// Whether stdin and stderr are both consoles, as `zox dev` needs to ask. std's `is_terminal`
+/// also counts an msys or Cygwin pty, which Git Bash gives without its pseudo console support.
+pub fn can_ask() -> bool {
+    // SAFETY: plain calls on the process's own standard handles.
+    [STD_INPUT_HANDLE, STD_ERROR_HANDLE]
+        .into_iter()
+        .all(|h| unsafe {
+            let mut mode = 0;
+            GetConsoleMode(GetStdHandle(h), &mut mode) != 0
+        })
 }
 
 /// The console window's (columns, rows).
@@ -546,6 +569,18 @@ mod tests {
             default_cache(|k| (k == "HOME").then(|| OsString::from(r"C:\h"))),
             None
         );
+    }
+
+    #[test]
+    fn resuming_a_running_process_is_an_error() {
+        let mut child = std::process::Command::new("cmd")
+            .args(["/c", "ping -n 30 127.0.0.1 >nul"])
+            .spawn()
+            .unwrap();
+        let got = resume(child.id());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(got.is_err(), "{got:?}");
     }
 
     #[test]

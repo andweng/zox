@@ -11,7 +11,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{BufRead, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -71,12 +71,8 @@ pub fn main(args: &DevArgs, posargs: &[String]) -> anyhow::Result<ExitCode> {
     }
     // The questions go to stderr and the summary to stdout, so `zox dev | tee log` still asks.
     let var = |k| std::env::var(k).ok();
-    let interactive = std::io::stdin().is_terminal()
-        && term::usable_with(
-            std::io::stderr().is_terminal(),
-            var("TERM").as_deref(),
-            var("CI").as_deref(),
-        );
+    let interactive =
+        term::usable_with(sys::can_ask(), var("TERM").as_deref(), var("CI").as_deref());
     if flags.ask && !interactive {
         bail!("--ask needs a terminal to ask on");
     }
