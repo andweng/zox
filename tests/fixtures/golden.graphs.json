@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "provenance": {
     "os": "linux",
     "arch": "x86_64",
@@ -27,6 +27,7 @@
         }
       },
       "cpus": 1,
+      "runtime": "python",
       "python": null,
       "package": "none",
       "env_spec": {
@@ -84,6 +85,7 @@
         }
       },
       "cpus": 4,
+      "runtime": "python",
       "python": "3.11",
       "package": "editable",
       "env_spec": {
@@ -131,6 +133,7 @@
       "params": {},
       "options": {},
       "cpus": 1,
+      "runtime": "python",
       "python": null,
       "package": "editable",
       "env_spec": {
@@ -170,7 +173,7 @@
   }
 }
 {
-  "version": 1,
+  "version": 2,
   "provenance": {
     "os": "linux",
     "arch": "x86_64",
@@ -198,6 +201,7 @@
         }
       },
       "cpus": 1,
+      "runtime": "python",
       "python": null,
       "package": "none",
       "env_spec": {
@@ -255,6 +259,7 @@
         }
       },
       "cpus": 3,
+      "runtime": "python",
       "python": "3.11",
       "package": "editable",
       "env_spec": {
@@ -313,6 +318,7 @@
         }
       },
       "cpus": 3,
+      "runtime": "python",
       "python": "3.12",
       "package": "editable",
       "env_spec": {
@@ -371,6 +377,7 @@
         }
       },
       "cpus": 3,
+      "runtime": "python",
       "python": "3.13",
       "package": "editable",
       "env_spec": {
@@ -429,6 +436,7 @@
         }
       },
       "cpus": 3,
+      "runtime": "python",
       "python": "3.14",
       "package": "editable",
       "env_spec": {
@@ -471,7 +479,7 @@
   }
 }
 {
-  "version": 1,
+  "version": 2,
   "provenance": {
     "os": "linux",
     "arch": "x86_64",
@@ -504,6 +512,7 @@
         }
       },
       "cpus": 1,
+      "runtime": "python",
       "python": null,
       "package": "editable",
       "env_spec": {
@@ -548,7 +557,7 @@
   }
 }
 {
-  "version": 1,
+  "version": 2,
   "provenance": {
     "os": "linux",
     "arch": "x86_64",
@@ -572,6 +581,7 @@
       "params": {},
       "options": {},
       "cpus": 1,
+      "runtime": "python",
       "python": null,
       "package": "editable",
       "env_spec": {
@@ -611,7 +621,7 @@
   }
 }
 {
-  "version": 1,
+  "version": 2,
   "provenance": {
     "os": "linux",
     "arch": "x86_64",
@@ -637,6 +647,7 @@
         }
       },
       "cpus": 1,
+      "runtime": "python",
       "python": null,
       "package": "none",
       "env_spec": {
@@ -678,7 +689,7 @@
   }
 }
 {
-  "version": 1,
+  "version": 2,
   "provenance": {
     "os": "linux",
     "arch": "x86_64",
@@ -702,6 +713,7 @@
       },
       "options": {},
       "cpus": 1,
+      "runtime": "python",
       "python": "<root>/r{o}t/bin/py{x}",
       "package": "none",
       "env_spec": {
@@ -771,6 +783,7 @@
       },
       "options": {},
       "cpus": 1,
+      "runtime": "python",
       "python": "<root>/r{o}t/bin/py{x}",
       "package": "none",
       "env_spec": {

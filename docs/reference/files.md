@@ -151,7 +151,7 @@ cover them.
 
 | Field | Type | What it holds |
 |-------|------|---------------|
-| `version` | integer | The format version, currently `1`. |
+| `version` | integer | The format version, currently `2`. |
 | `tasks` | object | The tasks to run, keyed by task ID. |
 | `builds` | object | The package builds the tasks need, keyed by build ID. Empty unless a task sets `package = "wheel"` or `"sdist"`. |
 
@@ -165,7 +165,10 @@ Each value in `tasks`:
 | `params` | object | Its matrix values, such as `{"python": "3.12"}`. Empty without a matrix. |
 | `options` | object | Its [options](configuration.md#options), keyed by name. Each is an object of `value` (a string; `"true"` or `"false"` for a flag) and `source`, where the value came from: `"cli"`, `"env:NAME"`, `"file:PATH"` or `"default"`. |
 | `cpus` | integer or `"auto"` | The CPUs the task reserves, after `{opt.NAME}` is resolved. `"auto"` reserves every CPU. |
-| `python` | string or null | The Python request passed to `uv`, or `null` for uv's default. |
+| `runtime` | string | How the task's environment is prepared: `"python"`, `"node"` or `"host"`. |
+| `python` | string or null | The Python request passed to `uv`, or `null` for uv's default. Always `null` for a Node or host task. |
+| `node` | string | A Node task's Node version. Only on Node tasks. |
+| `npm` | array of strings | A Node task's packages, each `NAME@VERSION`. Only on Node tasks. |
 | `env` | object | Environment variables set for every command, after resolving `{matrix.NAME}`, `{opt.NAME}` and `{root}`. |
 | `depends_on` | array | What the task waits for. Each item has one field: `task`, the ID of one task, or `family`, a family whose every task it waits for. |
 | `commands` | array | The commands to run, in order. |

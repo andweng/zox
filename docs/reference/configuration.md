@@ -35,7 +35,23 @@ family, and `env`, the [project environment](#project-environment).
 ## Tasks
 
 Each `[tasks.NAME]` table declares a task family. Without a `matrix`, the family is a single
-task; with one, it is one task per combination of matrix values. Every key is optional.
+task; with one, it is one task per combination of matrix values. Every key is optional, except
+that a Node task needs `node` and `npm`.
+
+### `runtime`
+
+How zox prepares the task's environment. Default: `python`.
+
+- `python`: a virtual environment that uv builds, as the keys below describe.
+- `node`: Node and the tools listed in `npm`, which pnpm installs into zox's cache. Needs `node`
+  and `npm`, and pnpm 12.30 or later.
+- `host`: no environment. The commands run with what is already on the machine.
+
+The keys only a Python task reads (`python`, `package`, `env_mode`, `resolution`, `groups`,
+`extras` and `packages`) are an error on a Node or host task, even when written with their default
+value, and `node` and `npm` are an error on any task but a Node one. `runtime` is a plain string:
+it takes no placeholders or conditions. In a Node or host task, matrix keys named `python` and
+`resolution` are plain values.
 
 ### `commands`
 
@@ -110,6 +126,25 @@ installed package. These modes assume a `src/` layout.
 The Python the task runs on, as a uv request such as `"3.13"`, `"3.13t"` or `"pypy3"`. Default:
 uv's own choice for the project, from `.python-version` or `requires-python`. A matrix key named
 `python` sets it for each task in the family, unless the family sets `python` itself.
+
+### `node`
+
+A Node task's Node version, exact: `"24.24.0"`. Required with `runtime = "node"`. A major version
+alone, a range or `lts` is an error, since the Node version is one of the pins that decide which
+versions of the tools' dependencies install (see `npm`). It takes placeholders, so a matrix over
+Node versions is `node = "{matrix.node}"`; a matrix key named `node` doesn't set it by itself.
+
+### `npm`
+
+The npm packages a Node task installs, each `NAME@VERSION` with an exact version:
+`"markdownlint-cli2@0.25.0"`, `"@scope/tool@1.2.3"`, or a prerelease such as
+`"tool@2.0.0-rc.1"`. Required with `runtime = "node"`. A range, a tag such as `latest`, a URL, a
+path, a git spec, an `npm:` alias or the same name twice is an error. Items take placeholders and
+conditions, as `packages` items do.
+
+pnpm resolves the packages' own dependencies to versions published before the newest of the
+task's pins, the Node version included, so the same pins give the same packages. The commands
+find the tools, and `node`, on `PATH`.
 
 ### `matrix`
 

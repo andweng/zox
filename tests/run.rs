@@ -1337,5 +1337,5 @@ fn report_and_plan_carry_their_versions() {
         .path();
     let plan: Value =
         serde_json::from_str(&std::fs::read_to_string(run.join("plan.json")).unwrap()).unwrap();
-    assert_eq!(plan["version"], 1, "{plan:#}");
+    assert_eq!(plan["version"], 2, "{plan:#}");
 }

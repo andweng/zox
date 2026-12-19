@@ -4,15 +4,15 @@
 use crate::cond::{Facts, Gate, Host, Item, Scope, kept, list, one};
 use crate::ir::{
     BuildNode, CommandSpec, ConfigSource, CpuBudget, DependencyRef, EnvMode, EnvSpec,
-    InputProvenance, OptionValue, PackageMode, ResolutionStrategy, SourceKind, TaskGraph, TaskSpec,
-    short_hash,
+    InputProvenance, OptionValue, PackageMode, ResolutionStrategy, Runtime, SourceKind, TaskGraph,
+    TaskSpec, short_hash,
 };
 use crate::options::{OptDecl, decls};
 use crate::template::{Mode, Template, Vars, escape};
 use anyhow::{Context, bail};
 use indexmap::IndexMap;
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
@@ -87,7 +87,12 @@ struct RawTask {
     #[serde(default)]
     interactive: bool,
     cpus: Option<toml::Value>,
+    #[serde(default)]
+    runtime: Runtime,
     python: Option<String>,
+    node: Option<String>,
+    #[serde(default)]
+    npm: Vec<toml::Value>,
     #[serde(default)]
     package: PackageMode,
     #[serde(default)]
@@ -134,6 +139,118 @@ struct RawCommand {
     cwd: Option<String>,
     #[serde(default)]
     allow_failure: bool,
+}
+
+/// Keys only a Python task takes, and keys only a Node task takes. A key counts once written,
+/// even with its default value.
+const PYTHON_KEYS: [&str; 7] = [
+    "python",
+    "package",
+    "env_mode",
+    "resolution",
+    "groups",
+    "extras",
+    "packages",
+];
+const NODE_KEYS: [&str; 2] = ["node", "npm"];
+
+/// Checks which keys a task of `runtime` writes, in its table as written.
+fn runtime_keys(table: &toml::Table, runtime: Runtime) -> anyhow::Result<()> {
+    let r = runtime.as_str();
+    let foreign: &[&str] = match runtime {
+        Runtime::Python => &[],
+        Runtime::Node => &PYTHON_KEYS,
+        Runtime::Host => &[PYTHON_KEYS.as_slice(), &NODE_KEYS].concat(),
+    };
+    if let Some(key) = foreign.iter().find(|k| table.contains_key(**k)) {
+        bail!("{key} is not allowed with runtime = \"{r}\"");
+    }
+    match runtime {
+        Runtime::Python => {
+            if let Some(key) = NODE_KEYS.iter().find(|k| table.contains_key(**k)) {
+                bail!("{key} needs runtime = \"node\"");
+            }
+        }
+        Runtime::Node => {
+            if !table.contains_key("node") {
+                bail!("runtime = \"node\" needs node, an exact Node version such as \"24.24.0\"");
+            }
+            if table
+                .get("npm")
+                .and_then(toml::Value::as_array)
+                .is_none_or(|a| a.is_empty())
+            {
+                bail!("runtime = \"node\" needs npm, the packages to install");
+            }
+        }
+        Runtime::Host => {}
+    }
+    Ok(())
+}
+
+/// `MAJOR.MINOR.PATCH`, digits only.
+fn is_triple(v: &str) -> bool {
+    let parts: Vec<&str> = v.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn exact_node(v: &str) -> anyhow::Result<()> {
+    if !is_triple(v) {
+        bail!("node = {v:?} is not an exact Node version such as \"24.24.0\"");
+    }
+    Ok(())
+}
+
+/// A package name as npm allows it today: lowercase, an optional `@scope/`.
+fn npm_name(n: &str) -> bool {
+    let part = |p: &str| {
+        !p.is_empty()
+            && !p.starts_with(['.', '_'])
+            && p.bytes()
+                .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'~' | b'-'))
+    };
+    match n.strip_prefix('@') {
+        Some(scoped) => scoped
+            .split_once('/')
+            .is_some_and(|(s, p)| part(s) && part(p)),
+        None => part(n),
+    }
+}
+
+/// An exact version: `1.2.3`, or a prerelease such as `1.2.3-rc.1`.
+fn npm_version(v: &str) -> bool {
+    let (core, pre) = match v.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (v, None),
+    };
+    is_triple(core)
+        && pre.is_none_or(|p| {
+            !p.is_empty()
+                && p.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        })
+}
+
+/// Each item is `NAME@VERSION` with an exact version, and no name is listed twice.
+fn npm_pins(items: &[String]) -> anyhow::Result<()> {
+    let mut seen = HashSet::new();
+    for item in items {
+        let Some((name, _)) = item
+            .rsplit_once('@')
+            .filter(|(n, v)| npm_name(n) && npm_version(v))
+        else {
+            bail!(
+                "npm: {item:?} is not NAME@VERSION with an exact version, such as \"markdownlint-cli2@0.25.0\""
+            );
+        };
+        if !seen.insert(name) {
+            bail!("npm: {name} is listed twice");
+        }
+    }
+    Ok(())
 }
 
 fn yes() -> toml::Value {
@@ -238,10 +355,12 @@ struct Family {
     groups: Vec<Item>,
     extras: Vec<Item>,
     packages: Vec<Item>,
+    npm: Vec<Item>,
     env: BTreeMap<String, Item>,
     depends_on: Vec<Item>,
     commands: Vec<Command>,
     python: Option<Template>,
+    node: Option<Template>,
     cwd: Option<Template>,
     cpus: Cpus,
     /// Names the family in error context, e.g. `zox.toml [tasks.lint]`.
@@ -311,7 +430,11 @@ fn family(
             .transpose()
             .with_context(|| format!("in {key}"))
     };
-    let (python, cwd) = (text("python", &raw.python)?, text("cwd", &raw.cwd)?);
+    let (python, node, cwd) = (
+        text("python", &raw.python)?,
+        text("node", &raw.node)?,
+        text("cwd", &raw.cwd)?,
+    );
     let cpus = match &raw.cpus {
         None => Cpus::Budget(CpuBudget::Fixed(NonZeroUsize::MIN)),
         Some(toml::Value::String(x)) => Cpus::Text(
@@ -324,6 +447,7 @@ fn family(
         items("extras", &raw.extras)?,
         items("packages", &raw.packages)?,
     );
+    let npm = items("npm", &raw.npm)?;
     let env = env_items(&raw.env, &task).context("in env")?;
     let depends_on = raw
         .depends_on
@@ -344,10 +468,12 @@ fn family(
         groups,
         extras,
         packages,
+        npm,
         env,
         depends_on,
         commands,
         python,
+        node,
         cwd,
         cpus,
         header,
@@ -433,7 +559,13 @@ pub fn parse(root: &Path) -> anyhow::Result<Project> {
     };
     for (name, value) in zox.tasks {
         let header = format!("{label}[{prefix}tasks.{name}]");
-        let raw: RawTask = value.try_into().with_context(|| format!("in {header}"))?;
+        let raw: RawTask = value
+            .clone()
+            .try_into()
+            .with_context(|| format!("in {header}"))?;
+        if let Some(table) = value.as_table() {
+            runtime_keys(table, raw.runtime).with_context(|| format!("in {header}"))?;
+        }
         let line = header_line(&text, prefix, &name);
         let (matrix, all) = cells(&name, &raw).with_context(|| format!("in {header}"))?;
         let fam = family(raw, &matrix, header.clone(), line, true)
@@ -620,7 +752,9 @@ fn cells(family: &str, raw: &RawTask) -> anyhow::Result<(Matrix, Vec<BTreeMap<St
             }
         }
     }
-    if raw.env_mode != RawMode::Resolved
+    // A Node or host task's matrix key `resolution` is a plain value.
+    if raw.runtime == Runtime::Python
+        && raw.env_mode != RawMode::Resolved
         && (raw.resolution.is_some() || matrix.contains_key("resolution"))
     {
         bail!("resolution requires env_mode = \"resolved\"");
@@ -785,7 +919,24 @@ impl Project {
             let v = t.render(&vars);
             cpu_budget(&v).with_context(|| format!("cpus = {:?} resolved to {v:?}", t.src()))?;
         }
-        resolution(&fam.raw, &cell.params)?;
+        if fam.raw.runtime == Runtime::Python {
+            resolution(&fam.raw, &cell.params)?;
+        }
+        if let Some(t) = fam.node.as_ref().filter(|t| !t.reads_option()) {
+            exact_node(&t.render(&vars))?;
+        }
+        // Every value alone, then the items every run keeps together, for a name listed twice.
+        let fixed = |t: &&Template| !t.reads_option();
+        let mut always = Vec::new();
+        for item in &fam.npm {
+            for t in item.values.iter().chain(&item.otherwise).filter(fixed) {
+                npm_pins(&[t.render(&vars)])?;
+            }
+            if item.gate.is_empty() {
+                always.extend(item.values.iter().filter(fixed).map(|t| t.render(&vars)));
+            }
+        }
+        npm_pins(&always)?;
         Ok(())
     }
 
@@ -849,33 +1000,56 @@ impl Project {
             }
             out
         };
+        // `t` resolved to `v`: what it was, and the options it read, for an error's context.
+        let resolved = |key: &str, t: &Template, v: &str| {
+            let from: Vec<String> = options
+                .iter()
+                .filter(|(k, _)| t.options().any(|o| o == k.as_str()))
+                .map(|(k, o)| format!("option {k} from {}", o.source))
+                .collect();
+            let s = t.src();
+            match from.is_empty() {
+                true => format!("{key} = {s:?} resolved to {v:?}"),
+                false => format!("{key} = {s:?} resolved to {v:?} ({})", from.join(", ")),
+            }
+        };
         let default = fam.default.as_ref().is_some_and(|g| g.keeps(&mut f));
         let cpus = match &fam.cpus {
             Cpus::Budget(b) => *b,
             Cpus::Text(t) => {
-                let (s, v) = (t.src(), fin(t));
-                cpu_budget(&v).with_context(|| {
-                    let from: Vec<String> = options
-                        .iter()
-                        .filter(|(k, _)| t.options().any(|o| o == k.as_str()))
-                        .map(|(k, o)| format!("option {k} from {}", o.source))
-                        .collect();
-                    match from.is_empty() {
-                        true => format!("cpus = {s:?} resolved to {v:?}"),
-                        false => format!("cpus = {s:?} resolved to {v:?} ({})", from.join(", ")),
-                    }
-                })?
+                let v = fin(t);
+                cpu_budget(&v).with_context(|| resolved("cpus", t, &v))?
             }
         };
-        let python = match &fam.python {
-            Some(p) => Some(fin(p)),
-            None => params.get("python").cloned(),
+        let python = match (raw.runtime, &fam.python) {
+            (Runtime::Python, Some(p)) => Some(fin(p)),
+            (Runtime::Python, None) => params.get("python").cloned(),
+            _ => None,
         };
-        let resolution = resolution(raw, params)?;
+        let node = match &fam.node {
+            Some(t) => {
+                let v = fin(t);
+                exact_node(&v).with_context(|| resolved("node", t, &v))?;
+                Some(v)
+            }
+            None => None,
+        };
+        let mut npm = Vec::new();
+        for t in kept(&fam.npm, &mut f) {
+            let v = fin(t);
+            npm_pins(std::slice::from_ref(&v)).with_context(|| resolved("npm", t, &v))?;
+            npm.push(v);
+        }
+        npm_pins(&npm)?;
+        if raw.runtime == Runtime::Node && npm.is_empty() {
+            bail!("npm installs nothing: a condition dropped every item");
+        }
         let mode = match raw.env_mode {
             RawMode::Locked => EnvMode::Locked,
             RawMode::Frozen => EnvMode::Frozen,
-            RawMode::Resolved => EnvMode::Resolved { resolution },
+            RawMode::Resolved => EnvMode::Resolved {
+                resolution: resolution(raw, params)?,
+            },
         };
         let mut commands = Vec::with_capacity(fam.commands.len());
         for (i, cmd) in fam.commands.iter().enumerate() {
@@ -917,7 +1091,10 @@ impl Project {
             params: params.clone(),
             options,
             cpus,
+            runtime: raw.runtime,
             python,
+            node,
+            npm,
             package: raw.package,
             env_spec: EnvSpec {
                 mode,
@@ -1675,6 +1852,7 @@ mod tests {
                 "Tasks",
                 [
                     fields::<RawTask>(),
+                    variants::<Runtime>(),
                     variants::<PackageMode>(),
                     variants::<RawMode>(),
                     variants::<ResolutionStrategy>(),
@@ -1717,5 +1895,165 @@ mod tests {
             "docs/reference/configuration.md lacks:\n{}",
             missing.join("\n")
         );
+    }
+
+    /// A Node task `md` in `zox.toml`, with `extra` lines after its keys.
+    fn node_toml(extra: &str) -> String {
+        format!(
+            "[tasks.md]\nruntime = \"node\"\nnode = \"24.24.0\"\nnpm = [\"markdownlint-cli2@0.25.0\"]\n\
+             commands = [[\"markdownlint-cli2\", \"x.md\"]]\n{extra}\n"
+        )
+    }
+
+    fn standalone_err(zox: &str) -> String {
+        format!(
+            "{:#}",
+            parse(standalone(zox).path()).err().expect("an error")
+        )
+    }
+
+    #[test]
+    fn node_task_parses() {
+        let g = all(standalone(&node_toml("")).path(), &[]);
+        let t = &g.tasks["md"];
+        assert_eq!(t.runtime, Runtime::Node);
+        assert_eq!(t.node.as_deref(), Some("24.24.0"));
+        assert_eq!(t.npm, ["markdownlint-cli2@0.25.0"]);
+        assert_eq!(t.python, None);
+    }
+
+    #[test]
+    fn runtime_rejects_foreign_keys() {
+        let host = |line: &str| {
+            format!("[tasks.md]\nruntime = \"host\"\ncommands = [[\"true\"]]\n{line}\n")
+        };
+        let python_only = [
+            "python = \"3.12\"",
+            "package = \"none\"",
+            "env_mode = \"locked\"",
+            "resolution = \"highest\"",
+            "groups = []",
+            "extras = []",
+            "packages = []",
+        ];
+        for line in python_only {
+            let key = line.split(' ').next().unwrap();
+            for (r, e) in [
+                ("node", standalone_err(&node_toml(line))),
+                ("host", standalone_err(&host(line))),
+            ] {
+                let want = format!("{key} is not allowed with runtime = \"{r}\"");
+                assert!(e.contains("[tasks.md]") && e.contains(&want), "{line}: {e}");
+            }
+        }
+        for line in ["node = \"24.24.0\"", "npm = []"] {
+            let key = line.split(' ').next().unwrap();
+            let e = standalone_err(&format!("[tasks.md]\ncommands = [[\"true\"]]\n{line}\n"));
+            assert!(
+                e.contains(&format!("{key} needs runtime = \"node\"")),
+                "{line}: {e}"
+            );
+            let e = standalone_err(&host(line));
+            let want = format!("{key} is not allowed with runtime = \"host\"");
+            assert!(e.contains("[tasks.md]") && e.contains(&want), "{line}: {e}");
+        }
+    }
+
+    #[test]
+    fn node_task_needs_node_and_npm() {
+        let e = standalone_err(
+            "[tasks.md]\nruntime = \"node\"\nnpm = [\"x@1.0.0\"]\ncommands = [[\"x\"]]\n",
+        );
+        assert!(e.contains("needs node"), "{e}");
+        for npm in ["", "npm = []\n"] {
+            let e = standalone_err(&format!(
+                "[tasks.md]\nruntime = \"node\"\nnode = \"24.24.0\"\ncommands = [[\"x\"]]\n{npm}"
+            ));
+            assert!(e.contains("needs npm"), "{npm:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn node_needs_exact_version() {
+        for v in ["24", "24.1", "^24.0.0", "lts", "24.0.0-rc.1", "v24.0.0"] {
+            let e = standalone_err(&node_toml("").replace("\"24.24.0\"", &format!("{v:?}")));
+            assert!(e.contains("is not an exact Node version"), "{v}: {e}");
+        }
+        parse(standalone(&node_toml("")).path()).unwrap();
+    }
+
+    #[test]
+    fn npm_needs_exact_pins() {
+        let with = |pins: &str| node_toml("").replace("[\"markdownlint-cli2@0.25.0\"]", pins);
+        for pin in [
+            "is-number",
+            "is-number@^7.0.0",
+            "is-number@latest",
+            "is-number@7",
+            "npm:is-number@7.0.0",
+            "git+https://x/y.git",
+            "./local",
+            "Is-Number@7.0.0",
+        ] {
+            let e = standalone_err(&with(&format!("[{pin:?}]")));
+            assert!(e.contains("is not NAME@VERSION"), "{pin}: {e}");
+        }
+        let e = standalone_err(&with("[\"is-number@7.0.0\", \"is-number@6.0.0\"]"));
+        assert!(e.contains("is-number is listed twice"), "{e}");
+        let g = all(
+            standalone(&with("[\"@scope/x@1.2.3\", \"x@1.2.3-rc.1\"]")).path(),
+            &[],
+        );
+        assert_eq!(g.tasks["md"].npm, ["@scope/x@1.2.3", "x@1.2.3-rc.1"]);
+    }
+
+    #[test]
+    fn npm_from_option_is_checked_at_plan_time() {
+        let toml = node_toml("options.v = { type = \"str\", default = \"^7.0.0\" }")
+            .replace("[\"markdownlint-cli2@0.25.0\"]", "[\"is-number@{opt.v}\"]");
+        let dir = standalone(&toml);
+        let p = parse(dir.path()).unwrap();
+        let e = plan(&p, &request(vec!["md".into()], &[]), &Host::current()).unwrap_err();
+        let e = format!("{e:#}");
+        assert!(
+            e.contains("is not NAME@VERSION") && e.contains("option v"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn matrix_python_is_plain_on_host() {
+        let dir = standalone(
+            "[tasks.h]\nruntime = \"host\"\n\
+             matrix = { python = [\"3.12\"], resolution = [\"lowest-direct\"] }\n\
+             commands = [[\"true\"]]\n",
+        );
+        let g = all(dir.path(), &[]);
+        let t = g.tasks.values().next().unwrap();
+        assert_eq!(t.python, None);
+        assert_eq!(t.params["resolution"], "lowest-direct");
+    }
+
+    #[test]
+    fn node_from_matrix_placeholder() {
+        let toml = node_toml("matrix = { node = [\"22.21.0\", \"24.24.0\"] }")
+            .replace("node = \"24.24.0\"", "node = \"{matrix.node}\"");
+        let g = all(standalone(&toml).path(), &[]);
+        let nodes: Vec<_> = g.tasks.values().map(|t| t.node.clone().unwrap()).collect();
+        assert_eq!(nodes, ["22.21.0", "24.24.0"]);
+    }
+
+    #[test]
+    fn plan_json_carries_runtime() {
+        let toml = format!("{}[tasks.py]\ncommands = [[\"python\"]]\n", node_toml(""));
+        let json = all(standalone(&toml).path(), &[]).to_json().unwrap();
+        assert!(json.starts_with("{\n  \"version\": 2,"), "{json}");
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let tasks = &v["tasks"];
+        assert_eq!(tasks["py"]["runtime"], "python");
+        assert!(tasks["py"].get("node").is_none() && tasks["py"].get("npm").is_none());
+        assert_eq!(tasks["md"]["runtime"], "node");
+        assert_eq!(tasks["md"]["node"], "24.24.0");
+        assert_eq!(tasks["md"]["npm"][0], "markdownlint-cli2@0.25.0");
     }
 }

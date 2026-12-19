@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 /// The version of `plan.json` and `zox graph --format json`, raised when their documented fields
 /// change.
-pub const PLAN_VERSION: u32 = 1;
+pub const PLAN_VERSION: u32 = 2;
 
 /// The resolved, flat execution graph produced from the TOML config.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -78,8 +78,17 @@ pub struct TaskSpec {
     pub options: BTreeMap<String, OptionValue>,
     /// CPU budget requested from the scheduler; injected into argv as `{cpus}`.
     pub cpus: CpuBudget,
+    /// How the task's environment is prepared.
+    #[serde(default)]
+    pub runtime: Runtime,
     /// Passed verbatim to `uv`. `None` = `uv`'s default discovery.
     pub python: Option<String>,
+    /// A Node task's exact Node version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    /// A Node task's packages, each `NAME@VERSION`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub npm: Vec<String>,
     pub package: PackageMode,
     pub env_spec: EnvSpec,
     /// Environment variables set for every command.
@@ -139,6 +148,27 @@ impl<'de> Deserialize<'de> for CpuBudget {
                 .map(CpuBudget::Fixed)
                 .ok_or_else(bad),
             Raw::Str(_) => Err(bad()),
+        }
+    }
+}
+
+/// How a task's environment is prepared: a venv by uv, Node and npm tools by pnpm, or nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Runtime {
+    #[default]
+    Python,
+    Node,
+    Host,
+}
+
+impl Runtime {
+    /// The name written in the config and in plan and report JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Runtime::Python => "python",
+            Runtime::Node => "node",
+            Runtime::Host => "host",
         }
     }
 }
@@ -355,7 +385,10 @@ pub(crate) mod tests {
             params: BTreeMap::new(),
             options: BTreeMap::new(),
             cpus: CpuBudget::Fixed(NonZeroUsize::new(1).unwrap()),
+            runtime: Runtime::Python,
             python: None,
+            node: None,
+            npm: vec![],
             package: PackageMode::None,
             env_spec: EnvSpec {
                 mode: EnvMode::Locked,
