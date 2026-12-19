@@ -4,6 +4,11 @@
 
 A uv-native Python task runner that resolves its plan before running anything.
 
+[![CI status](https://github.com/andweng/zox/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/andweng/zox/actions/workflows/ci.yml?query=branch%3Amain)
+[![PyPI version](https://img.shields.io/pypi/v/zox)](https://pypi.org/project/zox/)
+[![crates.io version](https://img.shields.io/crates/v/zox)](https://crates.io/crates/zox)
+[![License: Apache-2.0](https://img.shields.io/github/license/andweng/zox)](https://github.com/andweng/zox/blob/main/LICENSE)
+
 ![zox runs lint and a test matrix on three Python versions at once](https://raw.githubusercontent.com/andweng/zox/main/docs/media/home.gif)
 
 zox (say it like *socks*) runs your project's checks. Describe them as tasks in

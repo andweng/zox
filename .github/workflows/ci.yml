@@ -1,6 +1,7 @@
-# Checks formatting and lints, and runs the whole test suite on Linux, macOS and Windows, on every
-# push and pull request. The tests run real uv, which downloads the Pythons they ask for, and
-# real Node, for the host tasks that run Node tools through npx.
+# Checks formatting and lints, checks the workflows and the Dependabot config with zizmor, and runs
+# the whole test suite on Linux, macOS and Windows, on every push and pull request. The tests run
+# real uv, which downloads the Pythons they ask for, and real Node, for the host tasks that run
+# Node tools through npx.
 name: ci
 
 on:
@@ -25,6 +26,13 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.17"
+      # The token lets zizmor ask GitHub about the actions we pin, such as known vulnerabilities.
+      - run: uvx zizmor@1.33.1 .
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   test:
     strategy:
