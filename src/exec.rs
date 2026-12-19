@@ -6,6 +6,7 @@ use crate::ir::{
     BuildNode, CommandSpec, PackageMode, Runtime, TaskGraph, TaskSpec, slug, topo_order,
 };
 use crate::output::{Printer, color};
+use crate::pnpm::{self, Pnpm};
 use crate::proc::{self, Exit, Proc, Sink, Stop, host_env};
 use crate::sched::{Outcome, RunStop, Scheduler};
 use crate::sys::{self, CtrlZ, Signals, StopCause};
@@ -41,12 +42,12 @@ pub struct TaskReport {
     pub runtime: Runtime,
     pub outcome: Outcome,
     pub seconds: f64,
-    /// The exit code of the last command, or of the `uv` call that failed (127 if the program
-    /// was not found); `None` if it was killed by a signal or cancelled, or nothing ran.
+    /// The exit code of the last command, or of the `uv` or `pnpm` call that failed (127 if the
+    /// program was not found); `None` if it was killed by a signal or cancelled, or nothing ran.
     pub exit_code: Option<i32>,
     pub env_id: Option<String>,
-    /// Time in `uv` provisioning the task's venv, after any lock waits; `None` for a build node, or
-    /// when provisioning did not finish.
+    /// Time in `uv` or `pnpm` provisioning the task's environment, after any lock waits; `None`
+    /// for a build node or a host task, or when provisioning did not finish.
     pub provision_seconds: Option<f64>,
     /// Each command that ran, in order: `seconds` minus these and `provision_seconds` is time in
     /// lock waits and in `zox` itself.
@@ -115,6 +116,8 @@ impl Ran {
 struct Shared {
     /// Found only when the plan has a Python task or a build.
     uv: Option<Uv>,
+    /// Found only when the plan has a Node task.
+    pnpm: Option<Pnpm>,
     root: PathBuf,
     /// This run's side of the source-tree lock: a wheel build takes it alone, provisioning
     /// shares it.
@@ -138,6 +141,12 @@ struct Shared {
 impl Shared {
     fn uv(&self) -> &Uv {
         self.uv.as_ref().expect("uv is found for every Python node")
+    }
+
+    fn pnpm(&self) -> &Pnpm {
+        self.pnpm
+            .as_ref()
+            .expect("pnpm is found for every Node task")
     }
 }
 
@@ -294,11 +303,23 @@ fn utf8(p: &Path) -> anyhow::Result<String> {
         .with_context(|| format!("{} is not UTF-8", p.display()))
 }
 
-/// What a task's commands run in: a venv, or the host as it is.
+/// What a task's commands run in: a venv, a Node environment, or the host as it is.
 #[derive(Clone, Copy)]
 pub(crate) enum Activation<'a> {
     Venv(&'a Path),
+    Node(&'a Path),
     Host,
+}
+
+/// `dir` in front of the `PATH` in `env`.
+fn prepend_path(env: &mut BTreeMap<String, String>, dir: &Path) -> anyhow::Result<()> {
+    let dir = utf8(dir)?;
+    let path = match env.get("PATH") {
+        Some(p) if !p.is_empty() => format!("{dir}{}{p}", sys::PATH_SEPARATOR),
+        _ => dir,
+    };
+    env.insert("PATH".into(), path);
+    Ok(())
 }
 
 /// The command environment: host, task `env`, command `env`, the color requests when zox
@@ -336,15 +357,11 @@ pub(crate) fn command_env(
     }
     match act {
         Activation::Venv(venv) => {
-            let bin = utf8(&venv.join(sys::VENV_BIN))?;
-            let path = match env.get("PATH") {
-                Some(p) if !p.is_empty() => format!("{bin}{}{p}", sys::PATH_SEPARATOR),
-                _ => bin,
-            };
-            env.insert("PATH".into(), path);
+            prepend_path(&mut env, &venv.join(sys::VENV_BIN))?;
             env.insert("VIRTUAL_ENV".into(), utf8(venv)?);
             env.insert("UV_PROJECT_ENVIRONMENT".into(), utf8(venv)?);
         }
+        Activation::Node(dir) => prepend_path(&mut env, &dir.join("node_modules").join(".bin"))?,
         Activation::Host => {}
     }
     if let Some(tmp) = tmp {
@@ -370,13 +387,24 @@ async fn task(
         return Ok(Ran::of(Outcome::Cancelled));
     };
     let venv = uv::venv_dir(&run.cache, &t.id);
-    // ponytail: Node tasks run on the host until pnpm provisions them.
     let (env_id, provision_seconds, act) = match t.runtime {
         Runtime::Python => match python_env(run, t, wheel, sink, cancel.clone()).await? {
             Some((id, seconds)) => (Some(id), Some(seconds), Activation::Venv(&venv)),
             None => return Ok(Ran::of(Outcome::Cancelled)),
         },
-        Runtime::Node | Runtime::Host => (None, None, Activation::Host),
+        // A Node task reads nothing of the project to prepare: no tree lock, no build to wait for.
+        Runtime::Node => {
+            let started = Instant::now();
+            match pnpm::provision(run.pnpm(), t, &run.cache, sink, cancel.clone()).await? {
+                Some(id) => (
+                    Some(id),
+                    Some(started.elapsed().as_secs_f64()),
+                    Activation::Node(&venv),
+                ),
+                None => return Ok(Ran::of(Outcome::Cancelled)),
+            }
+        }
+        Runtime::Host => (None, None, Activation::Host),
     };
     let tmp = run.cache.join("tmp").join(slug(&t.id));
     std::fs::create_dir_all(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
@@ -581,16 +609,23 @@ async fn execute(
     let (stop_probe, probing) = watch::channel(Stop::Run);
     let found = async {
         let uv = match g.needs_uv() {
-            true => match uv::discover(probing).await? {
+            true => match uv::discover(probing.clone()).await? {
                 Some(uv) => Some(uv),
                 None => return anyhow::Ok(None),
             },
             false => None,
         };
-        Ok(Some(uv))
+        let pnpm = match g.needs_pnpm() {
+            true => match pnpm::discover(&o.cache, probing).await? {
+                Some(p) => Some(p),
+                None => return Ok(None),
+            },
+            false => None,
+        };
+        Ok(Some((uv, pnpm)))
     };
     tokio::pin!(found);
-    let uv = tokio::select! {
+    let (uv, pnpm) = tokio::select! {
         uv = &mut found => uv?.expect("only a stop signal cancels the probe"),
         sig = signals.recv() => {
             stop_probe.send_replace(Stop::Kill);
@@ -635,6 +670,7 @@ async fn execute(
     let mut stop = None;
     let shared = Arc::new(Shared {
         uv,
+        pnpm,
         root: root.to_path_buf(),
         tree: Arc::default(),
         tree_file: Default::default(),
@@ -673,7 +709,8 @@ async fn execute(
                 };
                 let mut r = result.unwrap_or_else(|e| {
                     let failed = e.downcast_ref::<uv::UvFailed>();
-                    // A failed `uv` call's output is the failure's; any other error is its own.
+                    // A failed `uv` or `pnpm` call's output is the failure's; any other error is
+                    // its own.
                     let error = format!("zox: error: {e:#}");
                     match failed {
                         Some(_) => sink.line(&error),
@@ -917,6 +954,32 @@ mod tests {
         }
         assert_eq!(env["ZOX_TMPDIR"], "tmp-dir");
         assert_eq!(env["COLUMNS"], "77");
+    }
+
+    #[test]
+    fn command_env_node_puts_bin_first() {
+        let t = crate::ir::tests::task("t", "t", vec![]);
+        let env_dir = Path::new("node-env");
+        let env = command_env(
+            &t,
+            &plain("x"),
+            1,
+            Activation::Node(env_dir),
+            None,
+            false,
+            None,
+        )
+        .unwrap();
+        let host = host_env();
+        let bin = env_dir.join("node_modules").join(".bin");
+        let want = match host.get("PATH") {
+            Some(p) if !p.is_empty() => format!("{}{}{p}", bin.display(), sys::PATH_SEPARATOR),
+            _ => bin.display().to_string(),
+        };
+        assert_eq!(env["PATH"], want);
+        for k in ["VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"] {
+            assert_eq!(env.get(k), host.get(k), "{k}");
+        }
     }
 
     #[cfg(windows)]

@@ -8,14 +8,16 @@ use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Output, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 mod common;
 #[cfg(unix)]
-use common::reports;
+#[cfg(unix)]
+use common::kill;
 use common::{LOGS, PYPROJECT, as_cwd, cache_entry, command, project, report};
+use common::{reports, wait};
 
 fn zox(dir: &Path, args: &[&str]) -> Output {
     command(env!("CARGO_BIN_EXE_zox"))
@@ -331,21 +333,6 @@ fn editable_locked_imports_checkout() {
     assert_eq!(code(&o), Some(0));
 }
 
-/// Polls `child` until it exits or `limit` passes.
-fn wait(child: &mut std::process::Child, limit: Duration) -> ExitStatus {
-    let start = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            return status;
-        }
-        if start.elapsed() > limit {
-            let _ = child.kill();
-            panic!("zox still running after {limit:?}");
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
 const SLEEPER: &str = "[tool.zox.tasks.sleeper]\ncommands = [[\"python\", \"-c\", \
     \"import os, time; open('pid', 'w').write(str(os.getpid())); time.sleep(60)\"]]\n";
 
@@ -373,13 +360,6 @@ fn start_sleeper(dir: &TempDir) -> (std::process::Child, i32) {
     let _ = child.kill();
     let _ = child.wait();
     panic!("sleeper never started");
-}
-
-#[cfg(unix)] // Sends Unix signals.
-/// Sends `signal` to `pid`; true if a process with that pid still exists.
-fn kill(pid: i32, signal: i32) -> bool {
-    // SAFETY: a plain syscall on pids this test owns.
-    unsafe { libc::kill(pid, signal) == 0 }
 }
 
 #[cfg(unix)] // Sends Unix signals.

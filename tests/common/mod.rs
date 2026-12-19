@@ -63,6 +63,7 @@ pub fn entry_in(cache: &Path) -> std::path::PathBuf {
     entries.into_iter().next().unwrap()
 }
 
+#[allow(dead_code)] // Not every test binary uses it.
 pub const PYPROJECT: &str = r#"[project]
 name = "demo"
 version = "1.0"
@@ -74,6 +75,7 @@ build-backend = "hatchling.build"
 "#;
 
 /// A `src/`-layout project named `demo` with `tasks` appended as TOML.
+#[allow(dead_code)]
 pub fn project(tasks: &str) -> TempDir {
     let dir = TempDir::new().unwrap();
     std::fs::create_dir_all(dir.path().join("src/demo")).unwrap();
@@ -92,6 +94,33 @@ pub fn lone(tasks: &str) -> TempDir {
     let dir = TempDir::new().unwrap();
     std::fs::write(dir.path().join("zox.toml"), tasks).unwrap();
     dir
+}
+
+/// Polls `child` until it exits or `limit` passes.
+#[allow(dead_code)]
+pub fn wait(
+    child: &mut std::process::Child,
+    limit: std::time::Duration,
+) -> std::process::ExitStatus {
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        if start.elapsed() > limit {
+            let _ = child.kill();
+            panic!("zox still running after {limit:?}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Sends `signal` to `pid`; true if a process with that pid still exists.
+#[cfg(unix)]
+#[allow(dead_code)]
+pub fn kill(pid: i32, signal: i32) -> bool {
+    // SAFETY: a plain syscall on pids this test owns.
+    unsafe { libc::kill(pid, signal) == 0 }
 }
 
 /// The only run's `report.json`.
