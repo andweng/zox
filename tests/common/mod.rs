@@ -142,3 +142,31 @@ pub fn alive(pid: u32) -> bool {
         ok && code == STILL_ACTIVE as u32
     }
 }
+
+/// A project with only a `zox.toml`, holding `tasks` and an npm cache of its own, and `tool`, a
+/// local npm package: its `tool` command writes its arguments to `argv.json` and its pid to
+/// `pid`, then, given `--spin`, runs until stopped.
+#[allow(dead_code)]
+pub fn npx_project(tasks: &str) -> TempDir {
+    let dir = lone(&format!(
+        "[env]\nnpm_config_cache = \"{{root}}/npm-cache\"\n\n{tasks}"
+    ));
+    let tool = dir.path().join("tool");
+    std::fs::create_dir(&tool).unwrap();
+    std::fs::write(
+        tool.join("package.json"),
+        r#"{"name": "tool", "version": "1.0.0", "bin": {"tool": "tool.js"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        tool.join("tool.js"),
+        "#!/usr/bin/env node
+const fs = require(\"fs\");
+fs.writeFileSync(\"argv.json\", JSON.stringify(process.argv.slice(2)));
+fs.writeFileSync(\"pid\", String(process.pid));
+if (process.argv.includes(\"--spin\")) setInterval(() => {}, 1000);
+",
+    )
+    .unwrap();
+    dir
+}
