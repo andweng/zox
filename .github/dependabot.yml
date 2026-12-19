@@ -1,5 +1,6 @@
-# One pull request a week for the crates and one for the GitHub Actions, each with every update
-# in it, titled "[deps] ...". A release must be a week old first, so a bad one has time to be pulled.
+# One pull request a week for the crates, one for the GitHub Actions, each with every update in
+# it, and one for a new Rust in rust-toolchain.toml, titled "[deps] ...". A release must be a week
+# old first, so a bad one has time to be pulled.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -22,5 +23,13 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+    commit-message:
+      prefix: "[deps] "
+  - package-ecosystem: rust-toolchain
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "[deps] "

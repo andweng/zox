@@ -8,6 +8,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::time::{Duration, Instant};
+use tempfile::TempDir;
 use zox::output::Printer;
 use zox::tui::strip;
 
@@ -296,6 +297,84 @@ fn zox() -> &'static Path {
 }
 
 const OK: &str = "[tool.zox.tasks.ok]\ncommands = [[\"python\", \"-c\", \"print('hi')\"]]\n";
+
+/// `zox ARGS > out` on a terminal, in a locked project with two empty extras and a `[dev]` table
+/// that picks one by `flavor`, whose `default` is `default`; `acts` answer the questions.
+fn dev_on_a_pty(
+    default: &str,
+    saved: Option<&str>,
+    args: &str,
+    acts: &[(When, Act)],
+) -> (Pty, TempDir) {
+    let dir = project(&format!(
+        "[project.optional-dependencies]\na = []\nb = []\n\n[tool.zox.dev]\n\
+         extras = [\"{{opt.flavor}}\"]\noptions.flavor = {{ choices = [\"a\", \"b\"], default = {default} }}\n",
+    ));
+    let locked = std::process::Command::new("uv")
+        .args(["lock", "-q"])
+        .current_dir(dir.path())
+        .status()
+        .unwrap();
+    assert!(locked.success());
+    if let Some(s) = saved {
+        std::fs::create_dir_all(dir.path().join(".zox")).unwrap();
+        std::fs::write(dir.path().join(".zox/dev.toml"), s).unwrap();
+    }
+    // The questions stay on the terminal; the summary goes to the file. The host's uv choices
+    // are dropped, or `uv sync` could rebuild the developer's own environment.
+    let script = format!(
+        "unset UV_PROJECT_ENVIRONMENT UV_PYTHON; exec '{}' {args} > out",
+        zox().display()
+    );
+    let p = pty(
+        dir.path(),
+        Path::new("sh"),
+        &["-c", &script],
+        &[],
+        (80, 24),
+        acts,
+        None,
+        None,
+    );
+    (p, dir)
+}
+
+fn saved_flavor(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join(".zox/dev.toml")).unwrap()
+}
+
+#[test]
+fn dev_asks_on_the_terminal_when_stdout_is_a_file() {
+    let acts = [(When::Output("flavor  "), Act::Keys(b"b\n"))];
+    let (p, dir) = dev_on_a_pty("\"a\"", None, "dev --ask", &acts);
+    assert!(p.status.success(), "{}", p.text());
+    let out = std::fs::read_to_string(dir.path().join("out")).unwrap();
+    assert!(out.starts_with("Built "), "{out}");
+    assert!(saved_flavor(dir.path()).contains("flavor = \"b\""));
+}
+
+#[test]
+fn dev_notes_a_bad_saved_answer_before_asking() {
+    let acts = [(When::Output("flavor  "), Act::Keys(b"\n"))];
+    let (p, dir) = dev_on_a_pty("\"a\"", Some("[options]\nflavor = \"c\"\n"), "dev", &acts);
+    assert!(p.status.success(), "{}", p.text());
+    let text = zox::tui::plain(&p.text());
+    let note = text.find("ignoring the saved answer flavor").expect(&text);
+    assert!(
+        note < text.find("flavor  [a/b]").expect("question"),
+        "{text}"
+    );
+    assert!(saved_flavor(dir.path()).contains("flavor = \"a\""));
+}
+
+#[test]
+fn dev_asks_for_an_option_whose_defaults_are_all_unset() {
+    let acts = [(When::Output("flavor  "), Act::Keys(b"b\n"))];
+    let unset = "[{ env = \"ZOX_TEST_NO_SUCH_VAR\" }]";
+    let (p, dir) = dev_on_a_pty(unset, None, "dev", &acts);
+    assert!(p.status.success(), "{}", p.text());
+    assert!(saved_flavor(dir.path()).contains("flavor = \"b\""));
+}
 
 #[test]
 fn a_run_on_a_terminal_ends_with_the_closing_line_below_the_erased_block() {

@@ -22,8 +22,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::Console::{
     CONSOLE_SCREEN_BUFFER_INFO, CTRL_BREAK_EVENT, CTRL_C_EVENT, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
-    GetConsoleMode, GetConsoleScreenBufferInfo, GetConsoleWindow, GetStdHandle, STD_OUTPUT_HANDLE,
-    SetConsoleCtrlHandler, SetConsoleMode,
+    GetConsoleMode, GetConsoleScreenBufferInfo, GetConsoleWindow, GetStdHandle, STD_ERROR_HANDLE,
+    STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler, SetConsoleMode,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
@@ -51,11 +51,13 @@ unsafe impl Sync for Tree {}
 impl Tree {
     /// A new job that ends its processes once its last handle closes.
     fn new() -> io::Result<Tree> {
-        // SAFETY: an unnamed job with default security, owned by the `Tree` from here on.
-        let tree = Tree(unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) });
-        if tree.0.is_null() {
+        // SAFETY: an unnamed job with default security.
+        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if job.is_null() {
             return Err(io::Error::last_os_error());
         }
+        // Owned by the `Tree` from here on, which closes it.
+        let tree = Tree(job);
         // SAFETY: a plain struct of integers, for which zero is valid.
         let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -142,7 +144,7 @@ pub fn adopt(child: &Child, _interactive: bool) -> io::Result<Option<Tree>> {
     started.map(Some)
 }
 
-/// Resumes the only thread of `pid`, which was started suspended.
+/// Resumes `pid`, which was started suspended: Ok once a thread that was suspended resumed.
 /// `ponytail:` snapshots every thread on the machine per command; `NtResumeProcess` if that ever
 /// shows up in a profile.
 fn resume(pid: u32) -> io::Result<()> {
@@ -155,24 +157,39 @@ fn resume(pid: u32) -> io::Result<()> {
         let mut entry: THREADENTRY32 = std::mem::zeroed();
         entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
         let mut more = Thread32First(snapshot, &mut entry) != 0;
-        let mut resumed = Err(io::Error::other("cannot find the command's thread"));
+        let (mut resumed, mut error) = (false, None);
+        // Every thread of the process, not the first listed: a debugger or a security tool may
+        // have added one already. Resuming a running thread changes nothing, and doesn't count:
+        // its previous suspend count is 0.
         while more {
             if entry.th32OwnerProcessID == pid {
                 let thread = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
-                resumed = if thread.is_null() {
+                let count = if thread.is_null() {
                     Err(io::Error::last_os_error())
                 } else {
                     let count = ResumeThread(thread);
                     let e = io::Error::last_os_error();
                     CloseHandle(thread);
-                    if count == u32::MAX { Err(e) } else { Ok(()) }
+                    if count == u32::MAX { Err(e) } else { Ok(count) }
                 };
-                break;
+                match count {
+                    Err(e) => {
+                        error.get_or_insert(e);
+                    }
+                    Ok(0) => {}
+                    Ok(_) => resumed = true,
+                }
             }
             more = Thread32Next(snapshot, &mut entry) != 0;
         }
         CloseHandle(snapshot);
-        resumed
+        match (resumed, error) {
+            (true, _) => Ok(()),
+            (false, Some(e)) => Err(e),
+            (false, None) => Err(io::Error::other(
+                "cannot find the command's suspended thread",
+            )),
+        }
     }
 }
 
@@ -288,6 +305,18 @@ pub fn stdout_tty() -> bool {
     })
 }
 
+/// Whether stdin and stderr are both consoles, as `zox dev` needs to ask. std's `is_terminal`
+/// also counts an msys or Cygwin pty, which Git Bash gives without its pseudo console support.
+pub fn can_ask() -> bool {
+    // SAFETY: plain calls on the process's own standard handles.
+    [STD_INPUT_HANDLE, STD_ERROR_HANDLE]
+        .into_iter()
+        .all(|h| unsafe {
+            let mut mode = 0;
+            GetConsoleMode(GetStdHandle(h), &mut mode) != 0
+        })
+}
+
 /// The console window's (columns, rows).
 pub fn terminal_size() -> Option<(usize, usize)> {
     // SAFETY: `info` is a plain struct of integers, filled by the call.
@@ -326,6 +355,9 @@ pub fn catch_ctrl_z() {}
 pub fn ctrl_z_pressed() -> bool {
     false
 }
+
+/// What a command runs in, so that whatever it starts ends with it.
+pub const TREE: &str = "job";
 
 /// Where a venv keeps its programs.
 pub const VENV_BIN: &str = "Scripts";
@@ -426,8 +458,9 @@ fn open_for_id(path: &Path) -> std::io::Result<std::fs::File> {
 
 /// The open `file`'s volume serial number and file index.
 fn file_id(file: &std::fs::File) -> std::io::Result<(u64, u64)> {
-    // SAFETY: BY_HANDLE_FILE_INFORMATION is plain data, filled from an open handle.
+    // SAFETY: BY_HANDLE_FILE_INFORMATION is plain data, for which zero is valid.
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `file` is open, and `info` is the struct this call fills.
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
         return Err(std::io::Error::last_os_error());
     }
@@ -536,6 +569,18 @@ mod tests {
             default_cache(|k| (k == "HOME").then(|| OsString::from(r"C:\h"))),
             None
         );
+    }
+
+    #[test]
+    fn resuming_a_running_process_is_an_error() {
+        let mut child = std::process::Command::new("cmd")
+            .args(["/c", "ping -n 30 127.0.0.1 >nul"])
+            .spawn()
+            .unwrap();
+        let got = resume(child.id());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(got.is_err(), "{got:?}");
     }
 
     #[test]

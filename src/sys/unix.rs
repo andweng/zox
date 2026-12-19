@@ -229,6 +229,11 @@ pub fn stdout_tty() -> bool {
     std::io::stdout().is_terminal()
 }
 
+/// Whether stdin and stderr are both terminals, as `zox dev` needs to ask.
+pub fn can_ask() -> bool {
+    std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
+}
+
 /// (columns, rows) of the terminal on stdout, if it has a size.
 pub fn terminal_size() -> Option<(usize, usize)> {
     // SAFETY: TIOCGWINSZ fills a winsize, which is plain data.
@@ -284,6 +289,9 @@ pub fn catch_ctrl_z() {
 pub fn ctrl_z_pressed() -> bool {
     TSTP.swap(false, SeqCst)
 }
+
+/// What a command runs in, so that whatever it starts ends with it.
+pub const TREE: &str = "process group";
 
 /// Where a venv keeps its programs.
 pub const VENV_BIN: &str = "bin";

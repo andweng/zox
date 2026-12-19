@@ -14,6 +14,11 @@ uv tool install zox
 To try zox without installing it, put `uvx` in front of each `zox` command on this page:
 `uvx zox list`.
 
+zox comes ready to run on Linux (x86-64 and ARM64, with glibc 2.17 or later, or musl, as on
+Alpine), macOS (Intel and Apple silicon) and Windows (x64 and ARM64). Anywhere else, such as on
+a 32-bit system, uv has to build zox from source, which needs [Rust](https://rustup.rs/): with it,
+`uv tool install zox` and `cargo install zox` both work.
+
 ## Set up a project
 
 Start a project with uv. `--package` gives it a `src/hello` package and a build system, which

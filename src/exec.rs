@@ -618,7 +618,7 @@ async fn execute(
     }
 
     // Live, the frame thread stops the run on Ctrl+Z, once it has given the terminal back; plain,
-    // this loop does (`proc::suspend`).
+    // this loop does (`sys::suspend`). Windows has no Ctrl+Z.
     let mut ctrl_z = match o.live {
         true => None,
         false => Some(CtrlZ::new()?),

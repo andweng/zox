@@ -6,7 +6,6 @@ rust-version = "1.89"
 description = "A uv-native Python task runner that resolves its plan before running anything"
 license = "Apache-2.0"
 repository = "https://github.com/andweng/zox"
-homepage = "https://zox.sh/"
 documentation = "https://zox.sh/"
 readme = "README.md"
 keywords = ["python", "uv", "tox", "nox", "task-runner"]

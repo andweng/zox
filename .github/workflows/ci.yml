@@ -1,12 +1,15 @@
 # Checks formatting and lints, checks the workflows and the Dependabot config with zizmor, and runs
-# the whole test suite on Linux, macOS and Windows, on every push and pull request. The tests run
+# the whole test suite on Linux, macOS and Windows, on every push to a branch and every pull
+# request, with the Rust in rust-toolchain.toml. release.yml runs it too, for a tag. The tests run
 # real uv, which downloads the Pythons they ask for, and real Node, for the host tasks that run
 # Node tools through npx.
 name: ci
 
 on:
   push:
+    branches: ["**"]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -18,11 +21,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: stable
-          components: clippy, rustfmt
-          targets: x86_64-pc-windows-msvc
+      - run: rustup toolchain install --no-self-update
+      - run: rustup target add x86_64-pc-windows-msvc
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy --all-targets --target x86_64-pc-windows-msvc -- -D warnings
@@ -50,9 +50,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.15.1"
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: stable
+      - run: rustup toolchain install --no-self-update
       # One test prints 64 KiB lines, and GitHub's log loses everything after them.
       - run: cargo test --no-fail-fast 2>&1 | cut -c1-2000
         shell: bash

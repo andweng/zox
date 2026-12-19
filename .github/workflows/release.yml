@@ -1,6 +1,7 @@
-# Builds the wheels and the sdist. A pushed v* tag also publishes them to PyPI and the crate to
-# crates.io, each by trusted publishing from its own environment (pypi, crates-io), then creates
-# the GitHub release; run by hand, it only builds.
+# Builds the wheels and the sdist. A pushed v* tag also runs ci.yml on the tagged commit, then,
+# once it passes, publishes them to PyPI and the crate to crates.io, each by trusted publishing
+# from its own environment (pypi, crates-io), then creates the GitHub release; run by hand, it
+# only builds.
 name: release
 
 on:
@@ -35,6 +36,9 @@ jobs:
         include:
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
           - { os: ubuntu-latest, target: aarch64-unknown-linux-gnu }
+          # musl, for Alpine and the other Linux distributions without glibc.
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, manylinux: musllinux_1_2 }
+          - { os: ubuntu-latest, target: aarch64-unknown-linux-musl, manylinux: musllinux_1_2 }
           - { os: macos-latest, target: aarch64-apple-darwin }
           - { os: macos-latest, target: x86_64-apple-darwin }
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
@@ -48,7 +52,7 @@ jobs:
         with:
           maturin-version: v1.16.0
           target: ${{ matrix.target }}
-          manylinux: auto
+          manylinux: ${{ matrix.manylinux || 'auto' }}
           args: --release --locked --out dist
       - name: Run the Windows build
         if: matrix.target == 'x86_64-pc-windows-msvc'
@@ -75,9 +79,13 @@ jobs:
           name: sdist
           path: dist
 
+  ci:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    uses: $/.github/workflows/ci.yml
+
   pypi:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [wheels, sdist]
+    needs: [wheels, sdist, ci]
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -93,7 +101,7 @@ jobs:
 
   crates-io:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [wheels, sdist]
+    needs: [wheels, sdist, ci]
     runs-on: ubuntu-latest
     environment:
       name: crates-io
@@ -104,9 +112,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: stable
+      - run: rustup toolchain install --no-self-update
       # A token for this job alone, revoked when it ends.
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth

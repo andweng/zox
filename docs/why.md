@@ -41,21 +41,13 @@ tests. A run counts only if all three tools built identical environments. A cold
 environments, though uv's cache stays warm, so no run times a download. A warm run starts with every
 environment built.
 
-#### Cold, serial
+#### Cold runs
 
---8<-- "snippets/benchmarks/cold-serial.md"
+--8<-- "snippets/benchmarks/cold.md"
 
-#### Cold, parallel
+#### Warm runs
 
---8<-- "snippets/benchmarks/cold-parallel.md"
-
-#### Warm, serial
-
---8<-- "snippets/benchmarks/warm-serial.md"
-
-#### Warm, parallel
-
---8<-- "snippets/benchmarks/warm-parallel.md"
+--8<-- "snippets/benchmarks/warm.md"
 
 Building environments is uv's work, and all three tools use the same uv, so cold runs take about
 the same time. With every environment built, zox finishes sooner, serial or parallel.

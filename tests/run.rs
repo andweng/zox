@@ -222,8 +222,12 @@ fn a_project_under_a_path_with_a_space_and_non_ascii_runs() {
 
 #[test]
 fn non_ascii_output_passes_and_reaches_the_log() {
-    let dir =
-        project("[tool.zox.tasks.t]\ncommands = [[\"python\", \"-c\", \"print('\\u2713 ok')\"]]\n");
+    // 3.12, not uv's newest: from 3.15 Python writes UTF-8 to a pipe by default, and on Windows
+    // this would pass even if zox stopped setting PYTHONIOENCODING.
+    let dir = project(
+        "[tool.zox.tasks.t]\npython = \"3.12\"\n\
+         commands = [[\"python\", \"-c\", \"print('\\u2713 ok')\"]]\n",
+    );
     let o = zox(dir.path(), &["run", "t"]);
     assert_eq!(code(&o), Some(0));
     let r = report(dir.path());
@@ -476,6 +480,41 @@ fn fail_fast_cancels_running() {
     );
     assert_eq!(outcome(&r, "failer"), "failed");
     assert_eq!(outcome(&r, "sleeper"), "cancelled");
+}
+
+#[test]
+fn fail_fast_leaves_no_grandchild() {
+    let dir = project(
+        r#"[tool.zox.tasks.parent]
+commands = [["python", "-c", '''
+import os, subprocess, sys, time
+p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+open("gpid.tmp", "w").write(str(p.pid))
+os.replace("gpid.tmp", "gpid")
+time.sleep(60)
+''']]
+[tool.zox.tasks.failer]
+commands = [["python", "-c", '''
+import os, time
+while not os.path.exists("gpid"):
+    time.sleep(0.05)
+raise SystemExit(1)
+''']]
+"#,
+    );
+    let mut child = command(env!("CARGO_BIN_EXE_zox"))
+        .args(["run", "--fail-fast", "--parallel", "2", "parent", "failer"])
+        .current_dir(dir.path())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    assert_eq!(wait(&mut child, Duration::from_secs(30)).code(), Some(1));
+    assert_eq!(outcome(&report(dir.path()), "parent"), "cancelled");
+    let gpid = std::fs::read_to_string(dir.path().join("gpid")).unwrap();
+    let gpid: u32 = gpid.parse().unwrap();
+    until(Duration::from_secs(2), "the grandchild to end", || {
+        !common::alive(gpid)
+    });
 }
 
 #[test]

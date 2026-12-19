@@ -241,6 +241,11 @@ A task's `env` and a command's `env` override inherited variables. They can't ov
 `ZOX_TMPDIR`. In a Python task they can't override `VIRTUAL_ENV` or `UV_PROJECT_ENVIRONMENT`
 either, and a `PATH` they set still gets the environment's `bin` in front.
 
+`zox dev`'s commands get `VIRTUAL_ENV`, `PATH` and `UV_PROJECT_ENVIRONMENT` as a Python task's
+do, for the environment it built, which
+[Choose where it builds](../how-to/dev-env.md#choose-where-it-builds) describes. On Windows they
+get `PYTHONIOENCODING` too. They get no `ZOX_TMPDIR`, `COLUMNS` or color variables.
+
 ### Variables zox removes
 
 - **`PYTHONPATH`**, for tasks with `package = "wheel"` or `"sdist"`, so tests import the
@@ -257,7 +262,7 @@ either, and a `PATH` they set still gets the environment's `bin` in front.
 | Code | Meaning |
 |------|---------|
 | `0` | Every task passed. |
-| `1` | At least one task failed, was blocked or was cancelled; or `zox cache clean` left an entry a run was using. |
+| `1` | At least one task failed, was blocked or was cancelled; `zox dev`'s `uv sync` or one of its commands failed; or `zox cache clean` left an entry a run was using. |
 | `2` | zox hit an error of its own: in the config or the command line, a missing `uv.lock`, no `uv`, or a file of the run it couldn't write, such as `report.json`. A task whose log or manifest can't be written fails instead, with `1`. |
 | `128` + N | A signal stopped the run: `130` for Ctrl+C (SIGINT), `143` for SIGTERM, `129` for SIGHUP. zox ends by the same signal, after writing `report.json`, so a shell script stops just as it would for the task itself. |
 | `0xC000013A` | On Windows, Ctrl+C or Ctrl+Break stopped the run. cmd and PowerShell show it as `-1073741510`. It's the code a console program gets when Ctrl+C ends it, so a script that ran zox sees it was stopped. |
