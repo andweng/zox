@@ -2,7 +2,7 @@
 
 This page lists the changes in each release of zox, newest first.
 
-## Unreleased
+## 0.3.1 (2026-12-19)
 
 - `zox dev` asks its questions whenever its input and its error output are a terminal, so
   `zox dev | tee log` asks, and `zox dev --ask > log` works.
