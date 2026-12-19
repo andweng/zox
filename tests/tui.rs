@@ -320,8 +320,12 @@ fn dev_on_a_pty(
         std::fs::create_dir_all(dir.path().join(".zox")).unwrap();
         std::fs::write(dir.path().join(".zox/dev.toml"), s).unwrap();
     }
-    // The questions stay on the terminal; the summary goes to the file.
-    let script = format!("exec '{}' {args} > out", zox().display());
+    // The questions stay on the terminal; the summary goes to the file. The host's uv choices
+    // are dropped, or `uv sync` could rebuild the developer's own environment.
+    let script = format!(
+        "unset UV_PROJECT_ENVIRONMENT UV_PYTHON; exec '{}' {args} > out",
+        zox().display()
+    );
     let p = pty(
         dir.path(),
         Path::new("sh"),
