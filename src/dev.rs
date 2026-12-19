@@ -63,6 +63,9 @@ pub fn main(args: &DevArgs, posargs: &[String]) -> anyhow::Result<ExitCode> {
              run it with uvx instead: uvx zox dev"
         );
     }
+    if !root.join("pyproject.toml").is_file() {
+        bail!("zox dev needs pyproject.toml in {}", root.display());
+    }
     if !root.join("uv.lock").is_file() {
         bail!("zox dev needs uv.lock in {}; run `uv lock`", root.display());
     }

@@ -73,6 +73,18 @@ fn ask_after_an_option_flag_still_needs_a_terminal() {
 }
 
 #[test]
+fn dev_needs_pyproject() {
+    let dir = common::lone("[tasks.t]\ncommands = [[\"true\"]]\n");
+    let o = zox(dir.path(), &["dev"]);
+    assert_eq!(code(&o), Some(2), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("zox dev needs pyproject.toml"),
+        "{}",
+        stderr(&o)
+    );
+}
+
+#[test]
 fn dev_help_lists_dev_options() {
     let dir = dev_project("", false);
     let o = zox(dir.path(), &["dev", "--help"]);

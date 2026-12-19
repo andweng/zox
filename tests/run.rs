@@ -1323,6 +1323,15 @@ commands = [["python", "-c", '''print('progress\rresult')'''], ["python", "-c", 
 }
 
 #[test]
+fn lone_zox_toml_runs_a_packages_only_task() {
+    let dir = common::lone(
+        "[tasks.t]\nenv_mode = \"resolved\"\npackage = \"none\"\npackages = [\"iniconfig\"]\n\
+         commands = [[\"python\", \"-c\", \"import iniconfig\"]]\n",
+    );
+    assert_eq!(code(&zox(dir.path(), &["run", "t"])), Some(0));
+}
+
+#[test]
 fn report_and_plan_carry_their_versions() {
     let dir = project("[tool.zox.tasks.ok]\ncommands = [[\"python\", \"-c\", \"pass\"]]\n");
     assert_eq!(code(&zox(dir.path(), &["run", "ok"])), Some(0));

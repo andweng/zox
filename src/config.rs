@@ -272,19 +272,19 @@ fn zox_table(doc: &toml::Table) -> Option<&toml::Value> {
     doc.get("tool")?.get("zox")
 }
 
-/// The nearest directory at or above `start` with a `pyproject.toml` that has a `[tool.zox]`
-/// table or a `zox.toml` beside it.
+/// The nearest directory at or above `start` with a `zox.toml`, or a `pyproject.toml` with a
+/// `[tool.zox]` table.
 pub fn find_root(start: &Path) -> anyhow::Result<PathBuf> {
     for dir in start.ancestors() {
         let file = dir.join("pyproject.toml");
-        if file.is_file()
-            && (dir.join("zox.toml").is_file() || zox_table(&read_toml(&file)?.1).is_some())
+        if dir.join("zox.toml").is_file()
+            || (file.is_file() && zox_table(&read_toml(&file)?.1).is_some())
         {
             return Ok(dir.to_path_buf());
         }
     }
     bail!(
-        "no pyproject.toml with a [tool.zox] table or a zox.toml beside it in {} or any parent \
+        "no zox.toml, and no pyproject.toml with a [tool.zox] table, in {} or any parent \
          directory",
         start.display()
     )
@@ -306,7 +306,10 @@ struct Tier1 {
 /// a reader of one would not know the other is ignored.
 fn tier1(root: &Path) -> anyhow::Result<Tier1> {
     let pyproject = root.join("pyproject.toml");
-    let (text, doc) = read_toml(&pyproject)?;
+    let (text, doc) = match pyproject.is_file() {
+        true => read_toml(&pyproject)?,
+        false => (String::new(), toml::Table::new()),
+    };
     let standalone = root.join("zox.toml");
     match (standalone.is_file(), zox_table(&doc)) {
         (true, Some(_)) => bail!(
@@ -677,21 +680,39 @@ pub fn add_builds(g: &mut TaskGraph) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Checks a selected plan against the checkout: a `locked` or `frozen` task that installs
-/// anything needs `uv.lock`. Checked after selection, so a project without a lockfile can still
-/// list its tasks and run the ones that do not need it.
-pub fn require_lock(g: &TaskGraph, root: &Path) -> anyhow::Result<()> {
-    let lock = root.join("uv.lock");
-    let needs =
-        |t: &&TaskSpec| !matches!(t.env_spec.mode, EnvMode::Resolved { .. }) && !t.is_empty_env();
-    match g.tasks.values().find(needs) {
-        Some(t) if !lock.is_file() => bail!(
-            "task {} has env_mode = \"locked\" or \"frozen\", which needs {}; run `uv lock` or use env_mode = \"resolved\"",
-            t.id,
-            lock.display()
-        ),
-        _ => Ok(()),
+/// Checks a selected plan against the checkout, for the files uv reads: a Python task that
+/// installs the project or dependency groups needs `pyproject.toml`, and a `locked` or `frozen`
+/// one that installs anything needs `uv.lock`. Checked after selection, so a project without
+/// them can still list its tasks and run the ones that do not need them.
+pub fn require_inputs(g: &TaskGraph, root: &Path) -> anyhow::Result<()> {
+    let (pyproject, lock) = (root.join("pyproject.toml"), root.join("uv.lock"));
+    for t in g.tasks.values().filter(|t| t.runtime == Runtime::Python) {
+        let reads = match (t.package, t.env_spec.groups.is_empty()) {
+            (PackageMode::None, true) => None,
+            (PackageMode::None, false) => Some("dependency groups"),
+            _ => Some("the project"),
+        };
+        if let Some(what) = reads
+            && !pyproject.is_file()
+        {
+            bail!(
+                "task {} installs {what}, which needs {}",
+                t.id,
+                pyproject.display()
+            );
+        }
+        if !matches!(t.env_spec.mode, EnvMode::Resolved { .. })
+            && !t.is_empty_env()
+            && !lock.is_file()
+        {
+            bail!(
+                "task {} has env_mode = \"locked\" or \"frozen\", which needs {}; run `uv lock` or use env_mode = \"resolved\"",
+                t.id,
+                lock.display()
+            );
+        }
     }
+    Ok(())
 }
 
 fn header_line(text: &str, prefix: &str, family: &str) -> usize {
@@ -1338,8 +1359,8 @@ mod tests {
         let p = parse(dir.path()).expect("a missing uv.lock is not a config error");
         let host = crate::cond::Host::current();
         let pick = |target: &str| plan(&p, &request(vec![target.to_string()], &[]), &host).unwrap();
-        assert!(require_lock(&pick("lint"), dir.path()).is_ok());
-        let e = format!("{:#}", require_lock(&pick("t"), dir.path()).unwrap_err());
+        assert!(require_inputs(&pick("lint"), dir.path()).is_ok());
+        let e = format!("{:#}", require_inputs(&pick("t"), dir.path()).unwrap_err());
         assert!(e.contains("uv lock") && e.contains("t"), "{e}");
     }
 
@@ -2055,5 +2076,70 @@ mod tests {
         assert_eq!(tasks["md"]["runtime"], "node");
         assert_eq!(tasks["md"]["node"], "24.24.0");
         assert_eq!(tasks["md"]["npm"][0], "markdownlint-cli2@0.25.0");
+    }
+
+    /// A project with only a `zox.toml`.
+    fn lone(zox: &str) -> TempDir {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("zox.toml"), zox).unwrap();
+        dir
+    }
+
+    #[test]
+    fn find_root_takes_a_lone_zox_toml() {
+        let dir = lone("[tasks.t]\n");
+        let sub = dir.path().join("a/b");
+        fs::create_dir_all(&sub).unwrap();
+        assert_eq!(find_root(&sub).unwrap(), dir.path());
+    }
+
+    #[test]
+    fn lone_zox_toml_below_a_project_is_its_own_root() {
+        let dir = standalone("[tasks.t]\n");
+        let child = dir.path().join("tools");
+        fs::create_dir_all(&child).unwrap();
+        fs::write(child.join("zox.toml"), "[tasks.u]\n").unwrap();
+        assert_eq!(find_root(&child).unwrap(), child);
+    }
+
+    #[test]
+    fn find_root_fails_without_config() {
+        let dir = TempDir::new().unwrap();
+        let e = format!("{:#}", find_root(dir.path()).unwrap_err());
+        let want = "no zox.toml, and no pyproject.toml with a [tool.zox] table";
+        assert!(e.contains(want), "{e}");
+    }
+
+    #[test]
+    fn lone_zox_toml_parses() {
+        let g = all(lone("[tasks.t]\ncommands = [[\"true\"]]\n").path(), &[]);
+        assert!(g.tasks.contains_key("t"));
+    }
+
+    #[test]
+    fn require_inputs_without_pyproject() {
+        let dir = lone(&format!(
+            "[tasks.tool]\nenv_mode = \"resolved\"\npackage = \"none\"\n\
+             packages = [\"ruff==0.15.0\"]\ncommands = [[\"ruff\"]]\n\
+             [tasks.empty]\ncommands = [[\"python\"]]\n\
+             [tasks.host]\nruntime = \"host\"\ncommands = [[\"true\"]]\n\
+             [tasks.ed]\npackage = \"editable\"\ncommands = [[\"python\"]]\n\
+             [tasks.grp]\nenv_mode = \"resolved\"\ngroups = [\"dev\"]\ncommands = [[\"python\"]]\n\
+             {}",
+            node_toml("")
+        ));
+        let p = parse(dir.path()).unwrap();
+        let host = Host::current();
+        let pick = |t: &str| plan(&p, &request(vec![t.into()], &[]), &host).unwrap();
+        for t in ["tool", "empty", "host", "md"] {
+            require_inputs(&pick(t), dir.path()).unwrap_or_else(|e| panic!("{t}: {e:#}"));
+        }
+        for t in ["ed", "grp"] {
+            let e = format!("{:#}", require_inputs(&pick(t), dir.path()).unwrap_err());
+            assert!(
+                e.contains(&format!("task {t} ")) && e.contains("pyproject.toml"),
+                "{e}"
+            );
+        }
     }
 }
