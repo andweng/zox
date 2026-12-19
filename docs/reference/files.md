@@ -85,7 +85,7 @@ failed or a signal stopped it. It holds one object:
 
 | Field | Type | What it holds |
 |-------|------|---------------|
-| `version` | integer | The format version, currently `1`. |
+| `version` | integer | The format version, currently `2`. |
 | `run_id` | string | The run ID, which is also the name of the directory the report is in. |
 | `seconds` | number | The run's wall-clock time, up to writing the report. |
 | `stop` | object or null | What stopped the run before its plan finished, or `null` if nothing did. |
@@ -103,11 +103,12 @@ Each entry of `tasks`:
 | Field | Type | What it holds |
 |-------|------|---------------|
 | `id` | string | The task or build ID. |
+| `runtime` | string | The task's runtime: `"python"`, `"node"` or `"host"`. `"python"` for builds. |
 | `outcome` | string | `"passed"`, `"failed"`, `"blocked"` (a prerequisite didn't pass) or `"cancelled"` (the run stopped first). |
 | `seconds` | number | Wall-clock time from the task's start to its end, `0` if it never started. |
 | `exit_code` | integer or null | The exit code of the last command that ran, or of the `uv` call that failed; `127` if a program wasn't found. `null` if the process was killed by a signal, or nothing ran. |
-| `env_id` | string or null | The ID of what the task's environment held: the name of its manifest in the cache entry's `manifests/`. Tasks with the same `env_id` ran in identical environments. `null` for builds, and for tasks that didn't get that far. |
-| `provision_seconds` | number or null | Time spent in `uv` provisioning the environment, not counting waits for a lock. `null` for builds, and when provisioning didn't finish. |
+| `env_id` | string or null | The ID of what the task's environment held: the name of its manifest in the cache entry's `manifests/`. Tasks with the same `env_id` ran in identical environments. `null` for builds, host tasks, and tasks that didn't get that far. |
+| `provision_seconds` | number or null | Time spent in `uv` or `pnpm` provisioning the environment, not counting waits for a lock. `null` for builds, host tasks, and when provisioning didn't finish. |
 | `command_seconds` | array of numbers | The time each command took, in order, for every command that ran. |
 | `log` | string | The path of the task's log file. |
 | `blocked_by` | string or null | For a blocked task, the ID of the prerequisite that didn't pass. |
@@ -118,13 +119,14 @@ waiting for locks and in zox itself.
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "run_id": "1797436800-41235",
   "seconds": 41.8,
   "stop": null,
   "tasks": [
     {
       "id": "lint",
+      "runtime": "python",
       "outcome": "passed",
       "seconds": 1.9,
       "exit_code": 0,

@@ -413,6 +413,8 @@ pub(crate) fn uv_env(
 /// A `uv` call that did not succeed; the task report keeps its exit code.
 #[derive(Debug)]
 pub struct UvFailed {
+    /// The backend that failed: `uv` or `pnpm`.
+    pub tool: &'static str,
     pub what: String,
     pub exit: Exit,
 }
@@ -421,8 +423,8 @@ impl std::fmt::Display for UvFailed {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         write!(
             f,
-            "`uv {}` failed ({}); see the task log",
-            self.what, self.exit
+            "`{} {}` failed ({}); see the task log",
+            self.tool, self.what, self.exit
         )
     }
 }
@@ -447,6 +449,7 @@ async fn run_uv(
         Exit::Code(0) => Ok(true),
         Exit::Cancelled => Ok(false),
         exit => Err(UvFailed {
+            tool: "uv",
             what: inv.what(),
             exit,
         }

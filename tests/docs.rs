@@ -641,6 +641,7 @@ fn file_formats_are_documented() {
 
     let task = TaskReport {
         id: "test[python=3.13]".into(),
+        runtime: zox::ir::Runtime::Python,
         outcome: Outcome::Blocked,
         seconds: 1.5,
         exit_code: Some(1),

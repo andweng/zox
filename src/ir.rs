@@ -303,6 +303,16 @@ impl TaskGraph {
         Ok(format!("{}\n", serde_json::to_string_pretty(&v)?))
     }
 
+    /// Whether running the plan needs uv: for a Python task or a build.
+    pub fn needs_uv(&self) -> bool {
+        !self.builds.is_empty() || self.tasks.values().any(|t| t.runtime == Runtime::Python)
+    }
+
+    /// Whether running the plan needs pnpm: for a Node task.
+    pub fn needs_pnpm(&self) -> bool {
+        self.tasks.values().any(|t| t.runtime == Runtime::Node)
+    }
+
     /// IDs a node waits for: its `depends_on` (families fan in on every cell), then its build node.
     pub fn deps(&self, id: &str) -> Vec<String> {
         let (depends_on, build_dep) = match (self.tasks.get(id), self.builds.get(id)) {
@@ -414,6 +424,34 @@ pub(crate) mod tests {
             tasks: tasks.into_iter().map(|t| (t.id.clone(), t)).collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn needs_uv_follows_python_prerequisites() {
+        let of = |id: &str, r: Runtime, deps: Vec<DependencyRef>| TaskSpec {
+            runtime: r,
+            ..task(id, id, deps)
+        };
+        let host = graph(vec![of("h", Runtime::Host, vec![])]);
+        assert!(!host.needs_uv() && !host.needs_pnpm());
+        let mixed = graph(vec![
+            of("py", Runtime::Python, vec![]),
+            of("h", Runtime::Host, vec![DependencyRef::Task("py".into())]),
+        ]);
+        assert!(mixed.needs_uv());
+        let node = graph(vec![of("n", Runtime::Node, vec![])]);
+        assert!(node.needs_pnpm() && !node.needs_uv());
+        let mut built = host.clone();
+        built.builds.insert(
+            "zox-wheel".into(),
+            BuildNode {
+                id: "zox-wheel".into(),
+                python: None,
+                depends_on: vec![],
+                sdist: false,
+            },
+        );
+        assert!(built.needs_uv());
     }
 
     #[test]
