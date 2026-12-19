@@ -2,7 +2,7 @@
 
 This page lists the changes in each release of zox, newest first.
 
-## Unreleased
+## 0.3.0 (2026-12-19)
 
 - Host tasks: `runtime = "host"` runs a task's commands with the programs already on the machine.
   zox builds no environment for them, and a run of host tasks needs no uv.
