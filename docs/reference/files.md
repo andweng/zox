@@ -215,7 +215,8 @@ Git Bash script must spell the name in upper case, as `$PROGRAMFILES`.
 | Variable | Effect |
 |----------|--------|
 | `ZOX_UV_BIN` | The `uv` binary to use. Without it, zox looks for `uv` on `PATH`. zox needs uv 0.8.0 or later. |
-| `PATH` | Where zox looks for `uv`. |
+| `ZOX_PNPM_BIN` | The `pnpm` binary to use for Node tasks. Without it, zox looks for `pnpm` on `PATH`. zox needs pnpm 12.30 or later, and looks for it only when a Node task is selected. |
+| `PATH` | Where zox looks for `uv` and `pnpm`. |
 | `NO_COLOR` | When non-empty, zox doesn't color its output. |
 | `FORCE_COLOR` | When non-empty, zox colors its output even when it isn't a terminal. |
 | `CLICOLOR_FORCE` | When non-empty and not `0`, the same as `FORCE_COLOR`. |

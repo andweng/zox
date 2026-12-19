@@ -9,6 +9,7 @@ pub mod exec;
 pub mod ir;
 pub mod options;
 pub mod output;
+pub mod pnpm;
 pub mod proc;
 pub mod sched;
 pub mod select;
