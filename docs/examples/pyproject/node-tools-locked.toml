@@ -1,0 +1,16 @@
+[tool.zox.tasks.tools]  # installs what tools/package-lock.json holds
+runtime = "host"
+commands = [["npm", "ci", "--prefix", "tools"]]
+
+[tool.zox.tasks.markdownlint]
+runtime = "host"
+depends_on = ["tools"]
+commands = [["npx", "--no", "--prefix", "tools", "markdownlint-cli2", "**/*.md", "#tools/node_modules"]]
+
+[tool.zox.tasks.linkcheck]
+runtime = "host"
+depends_on = ["tools"]
+default = false
+commands = [
+  { argv = ["npx", "--no", "--prefix", "tools", "markdown-link-check", "README.md", "CONTRIBUTING.md", "docs"], allow_failure = true },
+]

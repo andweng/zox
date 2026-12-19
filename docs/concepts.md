@@ -58,8 +58,8 @@ keeping each one distinct from the others. Output to a pipe or a CI log, `zox li
 
 ## Environments
 
-An **environment** is the virtual environment a task's commands run in. Each task has its own,
-which uv builds from what the task asks for: its Python, its dependency groups, extras and
+An **environment** is the virtual environment a Python task's commands run in. Each task has its
+own, which uv builds from what the task asks for: its Python, its dependency groups, extras and
 packages, and your project, if the task sets `package`. Environments live in
 [zox's cache](reference/files.md#the-cache-directory), outside your project, so tools that walk
 your project never walk them.
@@ -68,6 +68,10 @@ On every run, zox has uv bring each environment in line with what the task asks 
 `uv.lock` by default. A change to the lock file or the config takes effect on the next run, and an
 environment that is already right costs only uv's quick check. If a task's Python changes, zox
 builds its environment from scratch.
+
+A **host task**, one that sets `runtime = "host"`, gets no environment: its commands run with the
+programs already on the machine, for checks whose tools don't come from PyPI, such as `cargo`, or
+Node tools run through npx. [Run other tools](how-to/host-tasks.md) shows how.
 
 zox caches environments, never results: every run runs the commands of every task it selects.
 `report.json` records an environment ID for each task, and tasks with the same ID ran in identical

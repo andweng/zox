@@ -248,6 +248,8 @@ fn wheel_mode_imports_installed_package() {
     let r = report(dir.path());
     assert_eq!(outcome(&r, "w"), "passed");
     assert_eq!(outcome(&r, "zox-wheel"), "passed");
+    assert_eq!(entry(&r, "w")["runtime"], "python", "{r:#}");
+    assert_eq!(entry(&r, "zox-wheel")["runtime"], "python", "{r:#}");
 }
 
 #[test]
@@ -1322,12 +1324,61 @@ commands = [["python", "-c", '''print('progress\rresult')'''], ["python", "-c", 
     );
 }
 
+const HOST: &str = "[tasks.v]\nruntime = \"host\"\ncommands = [[\"git\", \"--version\"]]\n";
+
+/// `zox ARGS` in `dir`, with no uv to be found on `PATH`.
+fn without_uv(dir: &Path, args: &[&str]) -> Output {
+    command(env!("CARGO_BIN_EXE_zox"))
+        .args(args)
+        .env("ZOX_UV_BIN", "zox-test-no-such-uv")
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn host_tasks_run_without_uv() {
+    let dir = common::lone(HOST);
+    for args in [&["list"][..], &["graph"], &["run", "v"]] {
+        assert_eq!(code(&without_uv(dir.path(), args)), Some(0), "{args:?}");
+    }
+    let r = report(dir.path());
+    assert_eq!(r["version"], 2, "{r:#}");
+    let v = entry(&r, "v");
+    assert_eq!(v["runtime"], "host", "{r:#}");
+    assert_eq!(v["outcome"], "passed", "{r:#}");
+    assert!(
+        v["env_id"].is_null() && v["provision_seconds"].is_null(),
+        "{r:#}"
+    );
+}
+
+#[test]
+fn host_task_with_python_prerequisite_needs_uv() {
+    let dir = common::lone(&format!(
+        "{HOST}depends_on = [\"py\"]\n[tasks.py]\ncommands = [[\"python\", \"-c\", \"pass\"]]\n"
+    ));
+    let o = without_uv(dir.path(), &["run", "v"]);
+    assert_eq!(o.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("uv not found"), "{err}");
+}
+
+#[test]
+fn lone_zox_toml_runs_a_packages_only_task() {
+    let dir = common::lone(
+        "[tasks.t]\nenv_mode = \"resolved\"\npackage = \"none\"\npackages = [\"iniconfig\"]\n\
+         commands = [[\"python\", \"-c\", \"import iniconfig\"]]\n",
+    );
+    assert_eq!(code(&zox(dir.path(), &["run", "t"])), Some(0));
+}
+
 #[test]
 fn report_and_plan_carry_their_versions() {
     let dir = project("[tool.zox.tasks.ok]\ncommands = [[\"python\", \"-c\", \"pass\"]]\n");
     assert_eq!(code(&zox(dir.path(), &["run", "ok"])), Some(0));
     let r = report(dir.path());
-    assert_eq!(r["version"], 1, "{r:#}");
+    assert_eq!(r["version"], 2, "{r:#}");
     let logs = dir.path().join(".zox/logs");
     let run = std::fs::read_dir(logs)
         .unwrap()
@@ -1337,5 +1388,5 @@ fn report_and_plan_carry_their_versions() {
         .path();
     let plan: Value =
         serde_json::from_str(&std::fs::read_to_string(run.join("plan.json")).unwrap()).unwrap();
-    assert_eq!(plan["version"], 1, "{plan:#}");
+    assert_eq!(plan["version"], 2, "{plan:#}");
 }

@@ -25,7 +25,7 @@ use windows_sys::Win32::System::Threading::{
 
 #[allow(dead_code)]
 mod common;
-use common::{LOGS, alive, project, report};
+use common::{LOGS, alive, npx_project, project, report};
 
 /// The exit code of a console program ended by Ctrl+C.
 const CTRL_C_EXIT: u32 = 0xC000_013A;
@@ -414,4 +414,18 @@ time.sleep(60)"#;
     c.exited(zox::proc::GRACE + Duration::from_secs(5));
     // Before the console closes: closing it ends whatever is still attached, job or no job.
     assert!(gone(grandchild), "{grandchild} outlived zox");
+}
+
+#[test]
+fn ctrl_c_stops_a_tool_run_through_npx() {
+    // `npx` is a batch file, and cmd asks "Terminate batch job (Y/N)?" on Ctrl+C.
+    let dir = npx_project(
+        "[tasks.spin]\nruntime = \"host\"\ncommands = [[\"npx\", \"--yes\", \"./tool\", \"--spin\"]]\n",
+    );
+    let mut c = console(dir.path(), &["run", "spin"], 80, 30);
+    let pid = c.pid_in(&dir.path().join("pid"));
+    c.type_keys(b"\x03");
+    let limit = zox::proc::GRACE + Duration::from_secs(5);
+    assert_eq!(c.wait(limit), CTRL_C_EXIT, "{}", c.text());
+    assert!(gone(pid), "node {pid} outlived zox");
 }

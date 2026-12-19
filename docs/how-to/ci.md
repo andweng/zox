@@ -64,6 +64,60 @@ zox:
 - The project sits on a mount of its own, so uv can't hard-link files from its cache into zox's
   environments. `UV_LINK_MODE: copy` makes uv copy them, without a warning in every task's log.
 
+## Tools for host tasks
+
+uv installs every Python your tasks ask for, but nothing a [host task](host-tasks.md) runs. Install
+those tools in the job, at versions you pin, so an update to the runner's image can't change them.
+On GitHub, pin Node with its setup action:
+
+```yaml
+      - uses: astral-sh/setup-uv@v10
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26.15.1"
+      - run: uvx zox
+```
+
+GitHub's runners come with a Node of their own, which moves as GitHub updates them. An exact
+`node-version` keeps it still.
+
+uv's image for GitLab has no Node, and Debian's `nodejs` package is Node 20, which reached its end
+of life in April 2026. This job installs Node from nodejs.org instead, and checks the download
+against the release's checksum:
+
+```yaml
+zox:
+  image: ghcr.io/astral-sh/uv:trixie-slim
+  variables:
+    FORCE_COLOR: "1"
+    UV_CACHE_DIR: .uv-cache
+    UV_LINK_MODE: copy
+    NODE_VERSION: "26.15.1"
+    NODE_SHA256: "1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd"
+  cache:
+    key:
+      files: [uv.lock]
+    paths: [.uv-cache]
+  before_script:
+    - apt-get update -qq && apt-get install -qq -y --no-install-recommends curl ca-certificates libatomic1
+    - curl -fsSLo node.tar.gz "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.gz"
+    - echo "$NODE_SHA256  node.tar.gz" | sha256sum -c -
+    - tar -xzf node.tar.gz -C /usr/local --strip-components=1 --no-same-owner && rm node.tar.gz
+  script:
+    - uvx zox
+  after_script:
+    - uv cache prune --ci
+  artifacts:
+    when: always
+    paths:
+      - .zox/logs/*/report.json
+```
+
+- `NODE_SHA256` is the line for `node-v26.15.1-linux-x64.tar.gz` in the release's
+  [SHASUMS256.txt](https://nodejs.org/dist/v26.15.1/SHASUMS256.txt). Change it with
+  `NODE_VERSION`. On an ARM runner, download `linux-arm64` and use its line.
+- Node needs `libatomic1`, which the slim image doesn't have.
+
 ## Pin zox's version
 
 `uvx zox` runs the newest release of zox. To keep a new release from changing what CI does, pin it:

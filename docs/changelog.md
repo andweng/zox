@@ -4,6 +4,15 @@ This page lists the changes in each release of zox, newest first.
 
 ## Unreleased
 
+- Host tasks: `runtime = "host"` runs a task's commands with the programs already on the machine.
+  zox builds no environment for them, and a run of host tasks needs no uv.
+  [Run other tools](how-to/host-tasks.md) shows how, with Node tools run through npx.
+- A `zox.toml` alone marks a project's root, and a task needs `pyproject.toml` only where uv reads
+  it: a Python task that installs the project or dependency groups.
+- **Changed:** a `zox.toml` without a `pyproject.toml` beside it, inside another project, is now
+  its own project's root. zox used to skip it and use the project above.
+- `plan.json` and `report.json` are at `version` 2, and each task gains `runtime`. Later releases
+  may add values to it without a new version.
 - `zox dev --ask` offers your saved answers: Enter keeps them, where it used to keep the option's
   default.
 - [Run in CI](how-to/ci.md) has a GitLab CI/CD job, which runs zox in one of uv's images.

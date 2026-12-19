@@ -13,6 +13,7 @@ This page maps tox's concepts to zox's and walks through moving a `tox.toml` to 
 | `set_env` | [`env`](../reference/configuration.md#env), or the [project environment](../reference/configuration.md#project-environment) for every task |
 | `pass_env` | Nothing to set: zox passes your whole environment through, as nox does |
 | `allowlist_externals` | Nothing to set: a task can run any program on `PATH` |
+| An environment that only runs programs from outside it, with no `deps` | A [host task](host-tasks.md), with `runtime = "host"` and no environment |
 | `depends` | [`depends_on`](../reference/configuration.md#depends_on) |
 | `skip_install`, `package`, `use_develop` | [`package`](../reference/configuration.md#package): `none`, `editable`, `wheel` or `sdist` |
 | `{posargs}` | `{posargs}` |

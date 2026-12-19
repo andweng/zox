@@ -8,7 +8,7 @@ defaults to.
 zox reads its config from one of two places in your project's root:
 
 - the `[tool.zox]` table of `pyproject.toml`, or
-- a `zox.toml` file beside `pyproject.toml`, with the same keys and no `tool.zox.` prefix.
+- a `zox.toml` file, with the same keys and no `tool.zox.` prefix.
 
 A project uses one or the other. If it has both, zox stops with an error rather than ignoring
 one. Every example on this site is shown both ways:
@@ -25,9 +25,15 @@ one. Every example on this site is shown both ways:
     --8<-- "examples/config-minimal.toml"
     ```
 
-The project root is the nearest directory, at or above the one you run zox in, whose
-`pyproject.toml` has a `[tool.zox]` table or a `zox.toml` beside it. zox runs every command from
-there unless the task sets `cwd`.
+The project root is the nearest directory, at or above the one you run zox in, that has a
+`zox.toml`, or a `pyproject.toml` with a `[tool.zox]` table. zox runs every command from there
+unless the task sets `cwd`.
+
+A `zox.toml` needs no `pyproject.toml` beside it. A task needs `pyproject.toml` only where uv
+reads it: a Python task whose [`package`](#package) is not `none`, or that installs
+[`groups`](#groups). A `locked` or `frozen` task that installs anything also needs `uv.lock`.
+Host tasks, and a Python task with `package = "none"` and no groups, need neither. zox checks
+this for the tasks you select, before anything runs, and names the task and the missing file.
 
 The config has two top-level tables: `tasks`, where each `[tasks.NAME]` table declares one task
 family, and `env`, the [project environment](#project-environment).
@@ -36,6 +42,19 @@ family, and `env`, the [project environment](#project-environment).
 
 Each `[tasks.NAME]` table declares a task family. Without a `matrix`, the family is a single
 task; with one, it is one task per combination of matrix values. Every key is optional.
+
+### `runtime`
+
+How zox prepares the task's environment. Default: `python`.
+
+- `python`: a virtual environment that uv builds, as the keys below describe.
+- `host`: no environment. The commands run with the tools already on the machine and the
+  caller's `PATH`, and the task needs no uv.
+
+The keys only a Python task reads (`python`, `package`, `env_mode`, `resolution`, `groups`,
+`extras` and `packages`) are an error on a host task, even when written with their default value.
+`runtime` is a plain string: it takes no placeholders or conditions. In a host task, matrix keys
+named `python` and `resolution` are plain values.
 
 ### `commands`
 

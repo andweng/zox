@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 /// The version of `plan.json` and `zox graph --format json`, raised when their documented fields
 /// change.
-pub const PLAN_VERSION: u32 = 1;
+pub const PLAN_VERSION: u32 = 2;
 
 /// The resolved, flat execution graph produced from the TOML config.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -78,6 +78,9 @@ pub struct TaskSpec {
     pub options: BTreeMap<String, OptionValue>,
     /// CPU budget requested from the scheduler; injected into argv as `{cpus}`.
     pub cpus: CpuBudget,
+    /// How the task's environment is prepared.
+    #[serde(default)]
+    pub runtime: Runtime,
     /// Passed verbatim to `uv`. `None` = `uv`'s default discovery.
     pub python: Option<String>,
     pub package: PackageMode,
@@ -141,6 +144,15 @@ impl<'de> Deserialize<'de> for CpuBudget {
             Raw::Str(_) => Err(bad()),
         }
     }
+}
+
+/// How a task's environment is prepared: a venv by uv, or nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Runtime {
+    #[default]
+    Python,
+    Host,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -273,6 +285,11 @@ impl TaskGraph {
         Ok(format!("{}\n", serde_json::to_string_pretty(&v)?))
     }
 
+    /// Whether running the plan needs uv: for a Python task or a build.
+    pub fn needs_uv(&self) -> bool {
+        !self.builds.is_empty() || self.tasks.values().any(|t| t.runtime == Runtime::Python)
+    }
+
     /// IDs a node waits for: its `depends_on` (families fan in on every cell), then its build node.
     pub fn deps(&self, id: &str) -> Vec<String> {
         let (depends_on, build_dep) = match (self.tasks.get(id), self.builds.get(id)) {
@@ -355,6 +372,7 @@ pub(crate) mod tests {
             params: BTreeMap::new(),
             options: BTreeMap::new(),
             cpus: CpuBudget::Fixed(NonZeroUsize::new(1).unwrap()),
+            runtime: Runtime::Python,
             python: None,
             package: PackageMode::None,
             env_spec: EnvSpec {
@@ -381,6 +399,32 @@ pub(crate) mod tests {
             tasks: tasks.into_iter().map(|t| (t.id.clone(), t)).collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn needs_uv_follows_python_prerequisites() {
+        let of = |id: &str, r: Runtime, deps: Vec<DependencyRef>| TaskSpec {
+            runtime: r,
+            ..task(id, id, deps)
+        };
+        let host = graph(vec![of("h", Runtime::Host, vec![])]);
+        assert!(!host.needs_uv());
+        let mixed = graph(vec![
+            of("py", Runtime::Python, vec![]),
+            of("h", Runtime::Host, vec![DependencyRef::Task("py".into())]),
+        ]);
+        assert!(mixed.needs_uv());
+        let mut built = host.clone();
+        built.builds.insert(
+            "zox-wheel".into(),
+            BuildNode {
+                id: "zox-wheel".into(),
+                python: None,
+                depends_on: vec![],
+                sdist: false,
+            },
+        );
+        assert!(built.needs_uv());
     }
 
     #[test]
