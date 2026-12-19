@@ -1,5 +1,7 @@
-//! Runs one command: its own process group, output streamed line by line to
-//! the task log and the terminal, SIGTERM → grace → SIGKILL on cancel.
+//! Runs one command: in its own process group (a job on Windows), with its output streamed line
+//! by line to the task log and the terminal, and torn down on cancel: SIGTERM, a grace period,
+//! then SIGKILL on Unix; on Windows, the grace period after the console's Ctrl+C, then the job
+//! ends.
 
 use crate::output::Printer;
 use crate::sys;
@@ -280,11 +282,11 @@ fn flush(sink: &Sink, buf: &mut Vec<u8>) {
 }
 
 /// Runs `p` to completion or until `cancel` leaves `Stop::Run`, then tears it down: a non-interactive
-/// command gets its own process group and a closed stdin, and whatever is left in that group
-/// when it exits or is cancelled gets SIGTERM, a grace period, then SIGKILL, so nothing outlives
+/// command gets its own process group (a job on Windows) and a closed stdin, and whatever is left
+/// in it when the command exits or is cancelled is stopped (`sys::teardown`), so nothing outlives
 /// it. Output is read until the pipes close, or for `DRAIN` after teardown if a process that
-/// left the group still holds them. Interactive commands are stopped by `stop`. The output,
-/// with any note about the command, is one section of the log (`Sink::begin`).
+/// left the group or job still holds them. Interactive commands are stopped by `stop`. The
+/// output, with any note about the command, is one section of the log (`Sink::begin`).
 pub async fn run(p: &Proc, sink: &Sink, cancel: watch::Receiver<Stop>) -> Exit {
     sink.begin();
     let exit = run_section(p, sink, cancel).await;
@@ -384,7 +386,10 @@ async fn run_section(p: &Proc, sink: &Sink, mut cancel: watch::Receiver<Stop>) -
     if !drained {
         flush(sink, &mut out_buf);
         flush(sink, &mut err_buf);
-        sink.line("(stopped reading output: a process that left the command's process group still holds it open)");
+        sink.line(&format!(
+            "(stopped reading output: a process that left the command's {} still holds it open)",
+            sys::TREE
+        ));
     }
     exit
 }
@@ -485,6 +490,16 @@ mod tests {
         assert!(log(&dir).contains("read=1"), "{}", log(&dir));
     }
 
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn stdin_is_closed() {
+        let dir = TempDir::new().unwrap();
+        let p = py(&dir, "import sys; print('read=%r' % sys.stdin.read())");
+        let exit = run(&p, &sink(&dir), never()).await;
+        assert_eq!(exit, Exit::Code(0));
+        assert!(log(&dir).contains("read=''"), "{}", log(&dir));
+    }
+
     #[cfg(unix)]
     fn alive(pid: i32) -> bool {
         unsafe { libc::kill(pid, 0) == 0 }
@@ -530,6 +545,12 @@ mod tests {
         let start = Instant::now();
         let exit = run(&py(&dir, code), &sink(&dir), never()).await;
         assert_eq!(exit, Exit::Code(0), "{}", log(&dir));
+        // The job ended the sleeper with the command, so its pipes closed before DRAIN ran out.
+        assert!(
+            !log(&dir).contains("(stopped reading output"),
+            "{}",
+            log(&dir)
+        );
         assert!(
             start.elapsed() < Duration::from_secs(3),
             "{:?}",
@@ -662,6 +683,17 @@ mod tests {
         );
         assert!(!dir.path().join("ran").exists());
         // Nor does it show a command line for a command that never ran.
+        assert_eq!(log(&dir), "");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn already_cancelled_does_not_spawn() {
+        let dir = TempDir::new().unwrap();
+        let (_tx, rx) = watch::channel(Stop::Cancel);
+        let p = py(&dir, "open('ran', 'w')");
+        assert_eq!(run(&p, &sink(&dir), rx).await, Exit::Cancelled);
+        assert!(!dir.path().join("ran").exists());
         assert_eq!(log(&dir), "");
     }
 

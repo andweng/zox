@@ -285,6 +285,9 @@ pub fn ctrl_z_pressed() -> bool {
     TSTP.swap(false, SeqCst)
 }
 
+/// What a command runs in, so that whatever it starts ends with it.
+pub const TREE: &str = "process group";
+
 /// Where a venv keeps its programs.
 pub const VENV_BIN: &str = "bin";
 /// Between `PATH` entries.
