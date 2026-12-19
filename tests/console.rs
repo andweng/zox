@@ -445,7 +445,7 @@ fn ctrl_c_stops_a_node_task() {
     let dir = lone(&node(
         "spin",
         r#""is-number@7.0.0""#,
-        r#"[["node", "-e", "require('fs').writeFileSync('pid', String(process.pid)); setInterval(() => {}, 1000)"]]"#,
+        r#"[["node", "-e", "require('fs').writeFileSync('pid', String(process.pid)); setInterval(() => {{}}, 1000)"]]"#,
     ));
     let mut c = console(dir.path(), &["run", "spin"], 80, 30);
     let pid = c.pid_in(&dir.path().join("pid"));
