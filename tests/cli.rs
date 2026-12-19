@@ -388,5 +388,5 @@ fn single_dash_after_a_target_points_at_double_dash() {
 fn graph_json_starts_with_its_version() {
     let dir = project(SPEC_EXAMPLE);
     let out = stdout(&zox(dir.path(), &["graph", "--format", "json"]));
-    assert!(out.starts_with("{\n  \"version\": 1,\n"), "{out}");
+    assert!(out.starts_with("{\n  \"version\": 2,\n"), "{out}");
 }

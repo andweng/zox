@@ -2,7 +2,9 @@
 //! venv under the provisioning lock, runs its commands in the command environment, and writes one log
 //! per node plus a JSON report.
 
-use crate::ir::{BuildNode, CommandSpec, PackageMode, TaskGraph, TaskSpec, slug, topo_order};
+use crate::ir::{
+    BuildNode, CommandSpec, PackageMode, Runtime, TaskGraph, TaskSpec, slug, topo_order,
+};
 use crate::output::{Printer, color};
 use crate::proc::{self, Exit, Proc, Sink, Stop, host_env};
 use crate::sched::{Outcome, RunStop, Scheduler};
@@ -35,6 +37,8 @@ pub struct RunOpts {
 #[derive(Serialize)]
 pub struct TaskReport {
     pub id: String,
+    /// The task's runtime; `python` for a build.
+    pub runtime: Runtime,
     pub outcome: Outcome,
     pub seconds: f64,
     /// The exit code of the last command, or of the `uv` call that failed (127 if the program
@@ -67,7 +71,7 @@ impl std::fmt::Display for Interrupted {
 impl std::error::Error for Interrupted {}
 
 /// The version of `report.json`, raised when its fields change.
-pub const REPORT_VERSION: u32 = 1;
+pub const REPORT_VERSION: u32 = 2;
 
 #[derive(Serialize)]
 pub struct Report {
@@ -109,7 +113,8 @@ impl Ran {
 
 /// What every node of one run shares.
 struct Shared {
-    uv: Uv,
+    /// Found only when the plan has a Python task or a build.
+    uv: Option<Uv>,
     root: PathBuf,
     /// This run's side of the source-tree lock: a wheel build takes it alone, provisioning
     /// shares it.
@@ -128,6 +133,14 @@ struct Shared {
     wheels: PathBuf,
     /// Whether zox's output is colored, so tools are asked for color too.
     color: bool,
+}
+
+impl Shared {
+    fn uv(&self) -> &Uv {
+        self.uv
+            .as_ref()
+            .expect("uv is found for every Python task and build")
+    }
 }
 
 /// A build counted in `Shared::queued` until this is dropped: once it holds its turn at `tree`.
@@ -191,7 +204,7 @@ async fn tree(
 async fn caches(run: &Shared, sink: &Sink, cancel: watch::Receiver<Stop>) -> Option<bool> {
     let ask = || async {
         let one_at_a_time = "so tasks that install this project are provisioned one at a time";
-        match uv::cache_persists(&run.uv, &run.root, cancel.clone()).await {
+        match uv::cache_persists(run.uv(), &run.root, cancel.clone()).await {
             Ok(Some(persists)) => {
                 if !persists {
                     sink.printer
@@ -267,7 +280,7 @@ async fn build(
         return Ok(Ran::of(Outcome::Cancelled));
     };
     Ok(
-        match uv::build_wheel(&run.uv, n, &run.root, &run.wheels, sink, cancel).await? {
+        match uv::build_wheel(run.uv(), n, &run.root, &run.wheels, sink, cancel).await? {
             Some(wheel) => Ran {
                 wheel: Some(wheel),
                 ..Ran::of(Outcome::Passed)
@@ -283,13 +296,20 @@ fn utf8(p: &Path) -> anyhow::Result<String> {
         .with_context(|| format!("{} is not UTF-8", p.display()))
 }
 
+/// What a task's commands run in: a venv, or the host as it is.
+#[derive(Clone, Copy)]
+pub(crate) enum Activation<'a> {
+    Venv(&'a Path),
+    Host,
+}
+
 /// The command environment: host, task `env`, command `env`, the color requests when zox
-/// colors, the terminal's `columns`, then the activated venv.
+/// colors, the terminal's `columns`, then the activation.
 pub(crate) fn command_env(
     t: &TaskSpec,
     cmd: &CommandSpec,
     cpus: usize,
-    venv: &Path,
+    act: Activation,
     tmp: Option<&Path>,
     color: bool,
     columns: Option<usize>,
@@ -316,14 +336,19 @@ pub(crate) fn command_env(
     if let Some(c) = columns {
         env.entry("COLUMNS".into()).or_insert_with(|| c.to_string());
     }
-    let bin = utf8(&venv.join(sys::VENV_BIN))?;
-    let path = match env.get("PATH") {
-        Some(p) if !p.is_empty() => format!("{bin}{}{p}", sys::PATH_SEPARATOR),
-        _ => bin,
-    };
-    env.insert("PATH".into(), path);
-    env.insert("VIRTUAL_ENV".into(), utf8(venv)?);
-    env.insert("UV_PROJECT_ENVIRONMENT".into(), utf8(venv)?);
+    match act {
+        Activation::Venv(venv) => {
+            let bin = utf8(&venv.join(sys::VENV_BIN))?;
+            let path = match env.get("PATH") {
+                Some(p) if !p.is_empty() => format!("{bin}{}{p}", sys::PATH_SEPARATOR),
+                _ => bin,
+            };
+            env.insert("PATH".into(), path);
+            env.insert("VIRTUAL_ENV".into(), utf8(venv)?);
+            env.insert("UV_PROJECT_ENVIRONMENT".into(), utf8(venv)?);
+        }
+        Activation::Host => {}
+    }
     if let Some(tmp) = tmp {
         env.insert("ZOX_TMPDIR".into(), utf8(tmp)?);
     }
@@ -336,7 +361,7 @@ async fn task(
     wheel: Option<&uv::Wheel>,
     cpus: usize,
     sink: &Sink,
-    mut cancel: watch::Receiver<Stop>,
+    cancel: watch::Receiver<Stop>,
 ) -> anyhow::Result<Ran> {
     let root = run.root.as_path();
     // Another zox running this task shares its venv and temp dir: take turns, until the last
@@ -346,35 +371,18 @@ async fn task(
     let Some(_task) = hold(root, &name, true, why, sink, cancel.clone()).await? else {
         return Ok(Ran::of(Outcome::Cancelled));
     };
-    let alone = match t.package {
-        PackageMode::None => false,
-        _ => match caches(run, sink, cancel.clone()).await {
-            Some(persists) => !persists,
+    let venv = uv::venv_dir(&run.cache, &t.id);
+    let (env_id, provision_seconds, act) = match t.runtime {
+        Runtime::Python => match python_env(run, t, wheel, sink, cancel.clone()).await? {
+            Some((id, seconds)) => (Some(id), Some(seconds), Activation::Venv(&venv)),
             None => return Ok(Ran::of(Outcome::Cancelled)),
         },
+        Runtime::Host => (None, None, Activation::Host),
     };
-    // A build dispatched with this task goes first: the task that installs its wheel can then
-    // provision alongside this one, instead of after every task that was ready with it.
-    let mut builds = run.queued.subscribe();
-    tokio::select! {
-        _ = builds.wait_for(|n| *n == 0) => {}
-        Ok(_) = cancel.wait_for(|s| *s > Stop::Run) => return Ok(Ran::of(Outcome::Cancelled)),
-    }
-    let Some(tree) = tree(run, alone, sink, cancel.clone()).await? else {
-        return Ok(Ran::of(Outcome::Cancelled));
-    };
-    let provisioning = Instant::now();
-    let provisioned = uv::provision(&run.uv, t, root, &run.cache, wheel, sink, cancel.clone());
-    let Some(env_id) = provisioned.await? else {
-        return Ok(Ran::of(Outcome::Cancelled));
-    };
-    let provision_seconds = Some(provisioning.elapsed().as_secs_f64());
-    drop(tree);
-    let venv = uv::venv_dir(&run.cache, &t.id);
     let tmp = run.cache.join("tmp").join(slug(&t.id));
     std::fs::create_dir_all(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
     let mut ran = Ran {
-        env_id: Some(env_id),
+        env_id,
         provision_seconds,
         ..Ran::of(Outcome::Passed)
     };
@@ -396,7 +404,7 @@ async fn task(
                 t,
                 cmd,
                 cpus,
-                &venv,
+                act,
                 Some(&tmp),
                 run.color,
                 match t.interactive {
@@ -436,6 +444,39 @@ async fn task(
         }
     }
     Ok(ran)
+}
+
+/// Provisions a Python task's venv, under the source-tree lock, after the builds dispatched with
+/// it: its `env_id` and the seconds uv took, or `None` if cancelled.
+async fn python_env(
+    run: &Shared,
+    t: &TaskSpec,
+    wheel: Option<&uv::Wheel>,
+    sink: &Sink,
+    mut cancel: watch::Receiver<Stop>,
+) -> anyhow::Result<Option<(String, f64)>> {
+    let alone = match t.package {
+        PackageMode::None => false,
+        _ => match caches(run, sink, cancel.clone()).await {
+            Some(persists) => !persists,
+            None => return Ok(None),
+        },
+    };
+    // A build dispatched with this task goes first: the task that installs its wheel can then
+    // provision alongside this one, instead of after every task that was ready with it.
+    let mut builds = run.queued.subscribe();
+    tokio::select! {
+        _ = builds.wait_for(|n| *n == 0) => {}
+        Ok(_) = cancel.wait_for(|s| *s > Stop::Run) => return Ok(None),
+    }
+    let Some(_tree) = tree(run, alone, sink, cancel.clone()).await? else {
+        return Ok(None);
+    };
+    let provisioning = Instant::now();
+    let provisioned = uv::provision(run.uv(), t, &run.root, &run.cache, wheel, sink, cancel);
+    Ok(provisioned
+        .await?
+        .map(|id| (id, provisioning.elapsed().as_secs_f64())))
 }
 
 /// A failed command's or `uv` call's detail on its row: `exit 3`, `signal 9`.
@@ -539,7 +580,16 @@ async fn execute(
     let begun = Instant::now();
     // The probe runs while signals are heard: a stop kills it, reaps it, and ends the run.
     let (stop_probe, probing) = watch::channel(Stop::Run);
-    let found = uv::discover(probing);
+    let found = async {
+        let uv = match g.needs_uv() {
+            true => match uv::discover(probing).await? {
+                Some(uv) => Some(uv),
+                None => return anyhow::Ok(None),
+            },
+            false => None,
+        };
+        Ok(Some(uv))
+    };
     tokio::pin!(found);
     let uv = tokio::select! {
         uv = &mut found => uv?.expect("only a stop signal cancels the probe"),
@@ -608,10 +658,10 @@ async fn execute(
             printer.started(&id);
             printer.stage(
                 &id,
-                if t.is_some() {
-                    "provisioning"
-                } else {
-                    "building"
+                match t.as_ref().map(|t| t.runtime) {
+                    Some(Runtime::Host) => "running",
+                    Some(_) => "provisioning",
+                    None => "building",
                 },
             );
             let node = id.clone();
@@ -735,6 +785,7 @@ async fn execute(
             let r = ran.remove(id).unwrap_or_default();
             TaskReport {
                 id: id.clone(),
+                runtime: g.tasks.get(id).map_or(Runtime::Python, |t| t.runtime),
                 outcome: sched.outcomes()[id],
                 seconds: r.seconds,
                 exit_code: r.exit_code,
@@ -837,6 +888,38 @@ mod tests {
         );
     }
 
+    fn plain(argv: &str) -> CommandSpec {
+        CommandSpec {
+            argv: vec![argv.into()],
+            success_codes: vec![0],
+            env: BTreeMap::new(),
+            cwd: None,
+            allow_failure: false,
+        }
+    }
+
+    #[test]
+    fn command_env_host_adds_no_venv() {
+        let t = crate::ir::tests::task("t", "t", vec![]);
+        let tmp = Path::new("tmp-dir");
+        let env = command_env(
+            &t,
+            &plain("x"),
+            1,
+            Activation::Host,
+            Some(tmp),
+            false,
+            Some(77),
+        )
+        .unwrap();
+        let host = host_env();
+        for k in ["PATH", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"] {
+            assert_eq!(env.get(k), host.get(k), "{k}");
+        }
+        assert_eq!(env["ZOX_TMPDIR"], "tmp-dir");
+        assert_eq!(env["COLUMNS"], "77");
+    }
+
     #[cfg(windows)]
     #[test]
     fn the_venv_comes_first_on_one_path() {
@@ -853,7 +936,7 @@ mod tests {
             &t,
             &cmd,
             1,
-            Path::new(r"C:\v"),
+            Activation::Venv(Path::new(r"C:\v")),
             Some(Path::new(r"C:\tmp")),
             false,
             None,

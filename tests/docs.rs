@@ -350,7 +350,7 @@ fn examples_resolve() {
         for family in families {
             let plan = zox::select::request(std::slice::from_ref(&family), vec![], vec![], &p)
                 .and_then(|r| zox::select::plan(&p, &r, &zox::cond::Host::current()))
-                .and_then(|g| zox::config::require_lock(&g, dir.path()));
+                .and_then(|g| zox::config::require_inputs(&g, dir.path()));
             if let Err(e) = plan {
                 panic!("{name}, family {family}: {e:#}");
             }
@@ -641,6 +641,7 @@ fn file_formats_are_documented() {
 
     let task = TaskReport {
         id: "test[python=3.13]".into(),
+        runtime: zox::ir::Runtime::Python,
         outcome: Outcome::Blocked,
         seconds: 1.5,
         exit_code: Some(1),

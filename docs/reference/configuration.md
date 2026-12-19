@@ -37,6 +37,19 @@ family, and `env`, the [project environment](#project-environment).
 Each `[tasks.NAME]` table declares a task family. Without a `matrix`, the family is a single
 task; with one, it is one task per combination of matrix values. Every key is optional.
 
+### `runtime`
+
+How zox prepares the task's environment. Default: `python`.
+
+- `python`: a virtual environment that uv builds, as the keys below describe.
+- `host`: no environment. The commands run with the tools already on the machine and the
+  caller's `PATH`, and the task needs no uv.
+
+The keys only a Python task reads (`python`, `package`, `env_mode`, `resolution`, `groups`,
+`extras` and `packages`) are an error on a host task, even when written with their default value.
+`runtime` is a plain string: it takes no placeholders or conditions. In a host task, matrix keys
+named `python` and `resolution` are plain values.
+
 ### `commands`
 
 A list of commands, run in order in the task's environment. The task fails at the first command

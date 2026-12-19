@@ -86,6 +86,14 @@ pub fn project(tasks: &str) -> TempDir {
     dir
 }
 
+/// A project with only a `zox.toml`, holding `tasks`.
+#[allow(dead_code)] // Not every test binary uses it.
+pub fn lone(tasks: &str) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("zox.toml"), tasks).unwrap();
+    dir
+}
+
 /// The only run's `report.json`.
 #[allow(dead_code)] // Not every test binary uses it.
 pub fn report(dir: &Path) -> Value {

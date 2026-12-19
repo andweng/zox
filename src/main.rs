@@ -74,7 +74,7 @@ fn plan(root: &Path, s: &Selection, posargs: Vec<String>) -> anyhow::Result<Opti
         return Ok(None);
     }
     let g = select::plan(&p, &r, &zox::cond::Host::current())?;
-    config::require_lock(&g, root)?;
+    config::require_inputs(&g, root)?;
     Ok(Some(g))
 }
 

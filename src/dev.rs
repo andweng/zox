@@ -63,6 +63,9 @@ pub fn main(args: &DevArgs, posargs: &[String]) -> anyhow::Result<ExitCode> {
              run it with uvx instead: uvx zox dev"
         );
     }
+    if !root.join("pyproject.toml").is_file() {
+        bail!("zox dev needs pyproject.toml in {}", root.display());
+    }
     if !root.join("uv.lock").is_file() {
         bail!("zox dev needs uv.lock in {}; run `uv lock`", root.display());
     }
@@ -171,7 +174,15 @@ pub fn main(args: &DevArgs, posargs: &[String]) -> anyhow::Result<ExitCode> {
             .iter()
             .map(|a| template::dispatch(a, cpus))
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let env = exec::command_env(spec, cmd, cpus, &target, None, false, None)?;
+        let env = exec::command_env(
+            spec,
+            cmd,
+            cpus,
+            exec::Activation::Venv(&target),
+            None,
+            false,
+            None,
+        )?;
         let cwd = match cmd.cwd.as_ref().or(spec.cwd.as_ref()) {
             Some(dir) => root.join(dir),
             None => root.clone(),
