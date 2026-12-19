@@ -467,7 +467,14 @@ fn panic_child() {
         }
     }
     std::thread::sleep(Duration::from_millis(300));
-    panic!("boom");
+    if mode == "stalled" {
+        panic!("boom");
+    }
+    // The display keeps its thread a while after the panic hook has run, as zox does while the
+    // panic unwinds: it must not take the terminal back.
+    let _ = std::thread::spawn(|| panic!("boom")).join();
+    std::thread::sleep(Duration::from_millis(200));
+    std::process::exit(101);
 }
 
 #[test]

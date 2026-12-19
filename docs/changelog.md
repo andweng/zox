@@ -16,6 +16,7 @@ This page lists the changes in each release of zox, newest first.
 - `zox dev --ask` offers your saved answers: Enter keeps them, where it used to keep the option's
   default.
 - [Run in CI](how-to/ci.md) has a GitLab CI/CD job, which runs zox in one of uv's images.
+- If zox crashes during a live run, it no longer leaves the terminal not echoing what you type.
 
 ## 0.2.0 (2026-12-18)
 

@@ -69,9 +69,10 @@ fn emit(s: &str) {
 /// terminal settings is stopped by SIGTTOU (`zox run &`, or a run resumed with `bg`). Echo off,
 /// so typed keys (an Enter included) cannot shift the block; signal keys stay on, so Ctrl+C is
 /// still SIGINT. True when newly taken: the caller then hides the cursor, as it writes, since a
-/// paused terminal (Ctrl+S) blocks any write. Marked taken first, so `restore` undoes it.
+/// paused terminal (Ctrl+S) blocks any write. Marked taken first, so `restore` undoes it. Never
+/// after the panic hook has given the terminal back, which may happen while it is being taken.
 pub fn take() -> bool {
-    if OWNED.load(SeqCst) || !foreground() {
+    if HALTED.load(SeqCst) || OWNED.load(SeqCst) || !foreground() {
         return false;
     }
     let Some(saved) = SAVED.get() else {
@@ -79,6 +80,10 @@ pub fn take() -> bool {
     };
     OWNED.store(true, SeqCst);
     sys::draw_mode(saved);
+    if HALTED.load(SeqCst) {
+        restore_saved();
+        return false;
+    }
     true
 }
 
