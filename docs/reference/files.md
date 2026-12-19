@@ -51,7 +51,7 @@ directory:
 
 ```text
 ~/.cache/zox/projects/<name>-<hash>/
-├── envs/<slug>/              one virtual environment per task
+├── envs/<slug>/              one environment per Python or Node task
 ├── manifests/<env_id>.json   what each environment was built from
 ├── tmp/<slug>/               each task's ZOX_TMPDIR, kept between runs
 ├── wheels/<run_id>/<slug>/   built wheels, removed when the run ends
@@ -72,6 +72,13 @@ removes the current project's entry, and `zox cache clean PROJECT...` removes th
 projects named, which needn't exist any more. It leaves an entry that a run is using and exits
 with code 1. You can also delete an entry, or the whole cache directory, whenever no run is
 using it.
+
+A Node task's environment holds the `package.json` and `pnpm-workspace.yaml` zox writes, the
+`pnpm-lock.yaml` pnpm writes, and `node_modules`, whose `.bin` holds the tools and `node`. Its
+manifest records the runtime, the `node` version and `npm` pins, a hash of the two files zox
+wrote, the pnpm version, and the entries of `node_modules/.pnpm`, which name every package and
+version installed. When the hash or the pnpm version changes, zox removes the environment and
+installs it afresh, so pnpm never updates an old lock. Host tasks get no environment.
 
 When uv's cache and zox's are on one file system, uv links the packages it installs from its own
 cache: hard links on Linux, copy-on-write clones on macOS. Those files count toward an entry's
@@ -232,9 +239,9 @@ Git Bash script must spell the name in upper case, as `$PROGRAMFILES`.
 
 | Variable | Value |
 |----------|-------|
-| `VIRTUAL_ENV` | The task's environment, `envs/<slug>` in the project's cache entry. |
-| `PATH` | The environment's `bin` directory (`Scripts` on Windows), then the `PATH` the task would otherwise get. |
-| `UV_PROJECT_ENVIRONMENT` | The task's environment, so `uv run` and `uv sync` inside a task use it. |
+| `VIRTUAL_ENV` | For a Python task, its environment, `envs/<slug>` in the project's cache entry. |
+| `PATH` | For a Python task, the environment's `bin` directory (`Scripts` on Windows); for a Node task, the environment's `node_modules/.bin`, which holds `node`. Then the `PATH` the task would otherwise get. A host task's `PATH` is left alone. |
+| `UV_PROJECT_ENVIRONMENT` | For a Python task, its environment, so `uv run` and `uv sync` inside a task use it. |
 | `ZOX_TMPDIR` | `tmp/<slug>` in the project's cache entry, a directory of the task's own that persists between runs. |
 | `FORCE_COLOR`, `CLICOLOR_FORCE`, `PY_COLORS` | `1`, when zox colors its own output and the task doesn't set them, so tools that check for a terminal color theirs too. |
 | `COLUMNS` | The width left for task output, when zox runs in a terminal, unless the task is interactive or sets it. |
@@ -242,7 +249,8 @@ Git Bash script must spell the name in upper case, as `$PROGRAMFILES`.
 
 A task's `env` and a command's `env` override inherited variables. They can't override
 `VIRTUAL_ENV`, `UV_PROJECT_ENVIRONMENT` or `ZOX_TMPDIR`, and a `PATH` they set still gets the
-environment's `bin` in front.
+environment's `bin` (or `node_modules/.bin`) in front. For Node and host tasks zox sets neither
+`VIRTUAL_ENV` nor `UV_PROJECT_ENVIRONMENT`, so inherited values stay.
 
 ### Variables zox removes
 
@@ -254,6 +262,13 @@ environment's `bin` in front.
   `UV_NO_INSTALL_WORKSPACE`, `UV_PROJECT`, `UV_WORKING_DIR` and `VIRTUAL_ENV`. Task commands
   still see them. `zox dev`'s `uv sync` leaves them out too, except `UV_PYTHON` when the `dev`
   table sets no `python`.
+- When zox calls `pnpm` to install a Node task's environment, it leaves out `NODE_ENV`, and
+  every `pnpm_config_*` or `npm_config_*` variable, in any case, that sets one of the settings
+  zox fixes: `resolution_mode`, `strict_dep_builds`, `dangerously_allow_all_builds`,
+  `allow_builds`, `runtime`, `runtime_on_fail`, `lockfile`, `production`, `pm_on_fail`,
+  `frozen_lockfile` and `node_linker`. The rest of your pnpm configuration applies: registry,
+  auth, proxy, store and Node mirror settings, and `minimumReleaseAge`. Task commands still see
+  every variable.
 
 ## Exit codes
 
@@ -261,6 +276,6 @@ environment's `bin` in front.
 |------|---------|
 | `0` | Every task passed. |
 | `1` | At least one task failed, was blocked or was cancelled; or `zox cache clean` left an entry a run was using. |
-| `2` | zox hit an error of its own: in the config or the command line, a missing `uv.lock`, no `uv`, or a file of the run it couldn't write, such as `report.json`. A task whose log or manifest can't be written fails instead, with `1`. |
+| `2` | zox hit an error of its own: in the config or the command line, a missing `pyproject.toml` or `uv.lock`, no `uv` or `pnpm` or one too old, or a file of the run it couldn't write, such as `report.json`. A task whose log or manifest can't be written fails instead, with `1`. |
 | `128` + N | A signal stopped the run: `130` for Ctrl+C (SIGINT), `143` for SIGTERM, `129` for SIGHUP. zox ends by the same signal, after writing `report.json`, so a shell script stops just as it would for the task itself. |
 | `0xC000013A` | On Windows, Ctrl+C or Ctrl+Break stopped the run. cmd and PowerShell show it as `-1073741510`. It's the code a console program gets when Ctrl+C ends it, so a script that ran zox sees it was stopped. |

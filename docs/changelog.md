@@ -4,6 +4,16 @@ This page lists the changes in each release of zox, newest first.
 
 ## Unreleased
 
+- Node tasks: `runtime = "node"` with an exact `node` version and exact `npm` pins, which pnpm
+  12.30 or later installs into zox's cache. [Run Node tools](how-to/node-tools.md) shows how.
+- Host tasks: `runtime = "host"` runs commands with what is already on the machine, with no
+  environment, and needs no uv.
+- A `zox.toml` alone marks a project's root, and a task needs `pyproject.toml` only where uv reads
+  it: a Python task that installs the project or dependency groups.
+- **Changed:** a `zox.toml` without a `pyproject.toml` beside it, inside another project, is now
+  its own project's root. zox used to skip it and use the project above.
+- `plan.json` and `report.json` are at `version` 2. Each task gains `runtime`, and a Node task's
+  plan entry gains `node` and `npm`.
 - `zox dev --ask` offers your saved answers: Enter keeps them, where it used to keep the option's
   default.
 - [Run in CI](how-to/ci.md) has a GitLab CI/CD job, which runs zox in one of uv's images.

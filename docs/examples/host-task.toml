@@ -1,0 +1,9 @@
+[tasks.frontend]  # a frontend with its own package.json and lock
+runtime = "host"
+cwd = "frontend"
+commands = [["pnpm", "install", "--frozen-lockfile"], ["pnpm", "test"]]
+
+[tasks.native]
+runtime = "host"
+cwd = "native"
+commands = [["cargo", "test", "-j", "{cpus}"]]

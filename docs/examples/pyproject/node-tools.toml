@@ -1,0 +1,14 @@
+[tool.zox.tasks.markdownlint]
+runtime = "node"
+node = "24.24.0"
+npm = ["markdownlint-cli2@0.25.0"]
+commands = [["markdownlint-cli2", "*.md", "docs/**/*.md"]]
+
+[tool.zox.tasks.linkcheck]  # reaches the network, so it runs only when asked for
+runtime = "node"
+node = "24.24.0"
+npm = ["markdown-link-check@3.15.0"]
+default = false
+commands = [
+  { argv = ["markdown-link-check", "--config", "docs/.markdown-link-check.json", "README.md", "CONTRIBUTING.md", "docs"], allow_failure = true },
+]

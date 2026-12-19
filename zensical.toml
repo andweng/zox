@@ -27,6 +27,7 @@ nav = [
     "how-to/options.md",
     "how-to/dev-env.md",
     "how-to/ci.md",
+    "how-to/node-tools.md",
     "how-to/windows.md",
   ] },
   { "Reference" = ["reference/configuration.md", "reference/cli.md", "reference/files.md"] },

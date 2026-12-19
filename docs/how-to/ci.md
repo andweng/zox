@@ -64,6 +64,58 @@ zox:
 - The project sits on a mount of its own, so uv can't hard-link files from its cache into zox's
   environments. `UV_LINK_MODE: copy` makes uv copy them, without a warning in every task's log.
 
+## Node tasks
+
+[Node tasks](node-tools.md) need pnpm 12.30 or later. On GitHub, add pnpm's setup action before
+zox runs:
+
+```yaml
+      - uses: astral-sh/setup-uv@v10
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          version: 12.30.1
+      - run: uvx zox
+```
+
+uv's image for GitLab has no `curl`, so this job installs it, then pnpm's executable from pnpm's
+releases:
+
+```yaml
+zox:
+  image: ghcr.io/astral-sh/uv:trixie-slim
+  variables:
+    FORCE_COLOR: "1"
+    UV_CACHE_DIR: .uv-cache
+    UV_LINK_MODE: copy
+    PNPM_VERSION: "12.30.1"
+    pnpm_config_store_dir: $CI_PROJECT_DIR/.pnpm-store
+    pnpm_config_package_import_method: copy
+  cache:
+    key:
+      files: [uv.lock]
+    paths: [.uv-cache, .pnpm-store]
+  before_script:
+    - apt-get update -qq && apt-get install -qq -y --no-install-recommends curl ca-certificates
+    - mkdir -p /opt/pnpm
+    - curl -fsSL "https://github.com/pnpm/pnpm/releases/download/v$PNPM_VERSION/pnpm-linux-x64.tar.gz" | tar -xz -C /opt/pnpm
+    - export PATH="/opt/pnpm:$PATH"
+  script:
+    - uvx zox
+  after_script:
+    - uv cache prune --ci
+  artifacts:
+    when: always
+    paths:
+      - .zox/logs/*/report.json
+```
+
+- pnpm needs no Node: it downloads the Node each task asks for into its store. On an ARM runner,
+  download `pnpm-linux-arm64.tar.gz`.
+- `pnpm_config_store_dir` puts pnpm's store in the project, where GitLab can cache it, as
+  `UV_CACHE_DIR` does for uv. `pnpm_config_package_import_method: copy` is the counterpart of
+  `UV_LINK_MODE: copy`. With the store restored, the next run downloads neither Node nor any
+  package.
+
 ## Pin zox's version
 
 `uvx zox` runs the newest release of zox. To keep a new release from changing what CI does, pin it:
@@ -114,7 +166,7 @@ every field.
 | --- | --- |
 | `0` | Every task passed. |
 | `1` | At least one task failed, was blocked or was cancelled. |
-| `2` | zox hit an error of its own, such as a mistake in the config or a missing `uv.lock`. |
+| `2` | zox hit an error of its own, such as a mistake in the config, a missing `uv.lock`, or no pnpm for a Node task. |
 | `128` + N | A signal stopped the run: `130` for SIGINT, `143` for SIGTERM. |
 | `0xC000013A` | On Windows, Ctrl+C or Ctrl+Break stopped the run; cmd and PowerShell show `-1073741510`. |
 
