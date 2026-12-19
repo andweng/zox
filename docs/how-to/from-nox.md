@@ -88,6 +88,7 @@ uv add --group test pytest
 | `nox` | `zox` |
 | `nox -s lint` | `zox run lint` |
 | `nox -s tests-3.12` | `zox run tests -m python=3.12` |
+| `nox -P 3.12 -s tests` | `zox run tests -m python=3.12` |
 | `nox -s "compat(numpy='2.3')"` | `zox run 'compat[numpy=2.3]'` |
 | `nox -s tests -- -k slow` | `zox run tests -- -k slow` |
 | `nox -j auto --allow-parallel` | `zox` |

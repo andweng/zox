@@ -1,9 +1,9 @@
 # Run in CI
 
-This page shows how to run zox in GitHub Actions, and what to expect from its output, its report
-and its exit code there.
+This page shows how to run zox in GitHub Actions and GitLab CI/CD, and what to expect from its
+output, its report and its exit code there.
 
-## A workflow
+## GitHub Actions
 
 This workflow installs uv, runs every default task, and keeps the run's report:
 
@@ -29,20 +29,64 @@ jobs:
 
 There's no step to install Python: uv installs each version your tasks ask for.
 
+## GitLab CI/CD
+
+This job runs in one of [uv's images](https://docs.astral.sh/uv/guides/integration/docker/#available-images),
+runs every default task, and keeps the run's report:
+
+```yaml
+zox:
+  image: ghcr.io/astral-sh/uv:trixie-slim
+  variables:
+    FORCE_COLOR: "1"
+    UV_CACHE_DIR: .uv-cache
+    UV_LINK_MODE: copy
+  cache:
+    key:
+      files: [uv.lock]
+    paths: [.uv-cache]
+  script:
+    - uvx zox
+  after_script:
+    - uv cache prune --ci
+  artifacts:
+    when: always
+    paths:
+      - .zox/logs/*/report.json
+```
+
+- The image has uv and a shell, which GitLab Runner needs, but no Python: as on GitHub, uv installs
+  each version your tasks ask for. The distroless `ghcr.io/astral-sh/uv` image has no shell, so it
+  can't run a job.
+- GitLab caches only paths inside the project, so `UV_CACHE_DIR` puts uv's cache there.
+  `uv cache prune --ci` keeps the wheels uv built and drops the ones it downloaded, which are quicker
+  to download again than to restore.
+- The project sits on a mount of its own, so uv can't hard-link files from its cache into zox's
+  environments. `UV_LINK_MODE: copy` makes uv copy them, without a warning in every task's log.
+
+## Pin zox's version
+
+`uvx zox` runs the newest release of zox. To keep a new release from changing what CI does, pin it:
+
+```sh
+uvx zox@0.2.0
+```
+
 ## The output
 
-GitHub Actions sets `CI`, and with it zox prints plain lines instead of the live display. Each line
+GitHub Actions and GitLab CI/CD both set `CI`, and with it zox prints plain lines instead of the live display. Each line
 starts with the ID of the task that printed it, in brackets. Tasks run in parallel, so their
 lines interleave. The table at the end lists every task's outcome, and each failed task's log
 file.
 
-zox doesn't wrap a task's output in `::group::` markers, on purpose: a group holds consecutive
-lines, and lines from parallel tasks aren't consecutive.
+zox doesn't wrap a task's output in collapsible sections, GitHub's `::group::` or GitLab's
+`section_start`, on purpose: a section holds consecutive lines, and lines from parallel tasks
+aren't consecutive.
 
 ## Color
 
-GitHub's log viewer shows colors, but zox only colors output it sends to a terminal. Set
-`FORCE_COLOR` to a non-empty value, as the workflow above does, and zox colors its output. It also
+GitHub's and GitLab's log viewers show colors, but zox only colors output it sends to a terminal.
+Set `FORCE_COLOR` to a non-empty value, as both examples above do, and zox colors its output. It also
 sets `FORCE_COLOR`, `CLICOLOR_FORCE` and `PY_COLORS` for each task, so tools such as pytest color
 theirs.
 
@@ -60,8 +104,8 @@ zox --fail-fast
 
 Each run writes `report.json` into a directory of its own under `.zox/logs/`, with every task's
 outcome, exit code, timings and log path. Upload it with a glob, `.zox/logs/*/report.json`, since
-the directory's name changes with every run. Add `if: always()` to the upload step, so it runs
-when zox fails too. [Files and environment variables](../reference/files.md#reportjson) describes
+the directory's name changes with every run. Add `if: always()` to GitHub's upload step, or
+`when: always` to GitLab's `artifacts`, so the report is kept when zox fails too. [Files and environment variables](../reference/files.md#reportjson) describes
 every field.
 
 ## Exit codes
