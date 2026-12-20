@@ -482,6 +482,169 @@ pub fn init(cwd: &Path, zox_toml: bool) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The task `zox add` writes to run `command` from `root`, and a phrase saying which
+/// environment it chose: a known tool's, a group's, `uv run`'s, or none (a host task).
+pub fn add_task(
+    f: Option<&Facts>,
+    root: &Path,
+    name: &str,
+    command: &[String],
+) -> anyhow::Result<(NewTask, String)> {
+    let Some(program) = command.first() else {
+        bail!("zox add needs a command after `--`: zox add NAME -- COMMAND");
+    };
+    let is_python = |p: &str| matches!(p, "python" | "python3");
+    let tool = match command {
+        [py, m, tool, ..] if is_python(py) && m == "-m" => normalize(tool),
+        _ => normalize(program),
+    };
+    let venv = root
+        .join(".venv")
+        .join(if cfg!(windows) { "Scripts" } else { "bin" });
+    let in_venv = Path::new(program).components().count() == 1
+        && crate::proc::which(Path::new(program), Some(venv.as_os_str()), root).is_some();
+    let known = KNOWN
+        .iter()
+        .find(|(_, tools)| tools.contains(&tool.as_str()))
+        .and_then(|(row, _)| known_task(f?, row, &tool));
+    let editable = Some("editable");
+    let (host, package, groups) = if let Some(k) = known {
+        (false, k.package, k.groups)
+    } else if let Some(f) = f
+        && f.groups.contains_key(name)
+    {
+        (false, editable, vec![name.to_string()])
+    } else if let Some(g) = f.and_then(|f| f.pick_group(name, &normalize(program))) {
+        (false, editable, vec![g])
+    } else if is_python(program) || in_venv {
+        match f {
+            Some(f) => (false, editable, f.default_groups.clone()),
+            None => (false, None, vec![]),
+        }
+    } else {
+        (true, None, vec![])
+    };
+    let s = if groups.len() == 1 { "" } else { "s" };
+    let phrase = match (host, package) {
+        (true, _) => "on the host, from PATH (its `runtime` setting)".to_string(),
+        _ if !groups.is_empty() => {
+            format!(
+                "with the {} group{s} installed (its `groups` setting)",
+                and(&groups)
+            )
+        }
+        (_, Some(_)) => "with the project's dependencies installed (its `package` setting)".into(),
+        (_, None) => "in a Python environment of its own (its `groups` setting)".into(),
+    };
+    let command = command.iter().map(|t| match t.as_str() {
+        "{posargs}" => t.clone(),
+        _ => crate::template::escape(t),
+    });
+    let task = NewTask {
+        name: name.to_string(),
+        host,
+        package,
+        groups,
+        python: Python::Unset,
+        command: command.collect(),
+    };
+    Ok((task, phrase))
+}
+
+/// `zox add NAME -- COMMAND`: one task, in the config `zox run` reads; with none, in a new
+/// `[tool.zox]` in the nearest pyproject.toml, or else a new zox.toml here.
+pub fn add(cwd: &Path, name: &str, command: &[String]) -> anyhow::Result<ExitCode> {
+    // Inside a task, `uv run` would use .venv instead of the task's own environment.
+    let dropped = matches!(command, [uv, run, ..] if uv == "uv" && run == "run");
+    let command = if dropped { &command[2..] } else { command };
+    if dropped && let Some(flag) = command.first().filter(|t| t.starts_with('-')) {
+        bail!(
+            "zox add can't keep `uv run {flag}`: a task's own settings choose its environment, so \
+             give the command without `uv run` and set `groups` or `packages` in its table"
+        );
+    }
+    let found = crate::config::locate(cwd)?;
+    let (root, file_name, prefix) = match &found {
+        Some(r) if r.join("zox.toml").is_file() => (r.clone(), "zox.toml", ""),
+        Some(r) => (r.clone(), "pyproject.toml", "tool.zox."),
+        None => match cwd.ancestors().find(|d| d.join("pyproject.toml").is_file()) {
+            Some(r) => (r.to_path_buf(), "pyproject.toml", "tool.zox."),
+            None => (cwd.to_path_buf(), "zox.toml", ""),
+        },
+    };
+    let (file, shown) = (root.join(file_name), near(&root, cwd, file_name));
+    crate::config::check_name("family", name)?;
+    if name == crate::config::WHEEL {
+        bail!("the family name {name:?} is reserved for wheel builds");
+    }
+    if found.is_some()
+        && crate::config::parse(&root)?
+            .cells()
+            .any(|c| c.family == name)
+    {
+        bail!("{} already has a task family {name}", shown.display());
+    }
+    let f = match root.join("pyproject.toml").is_file() {
+        true => Some(Facts::read(&root)?),
+        false => None,
+    };
+    let (task, phrase) = add_task(f.as_ref(), &root, name, command)?;
+    let old = match file.is_file() {
+        true => Some(std::fs::read_to_string(&file)?),
+        false => None,
+    };
+    let text = crate::edit::insert_task(
+        old.as_deref().unwrap_or(""),
+        prefix,
+        name,
+        &render(&task, prefix),
+    )
+    .with_context(|| format!("in {}", shown.display()))?;
+    std::fs::write(&file, &text).with_context(|| format!("cannot write {}", file.display()))?;
+    if let Err(e) = crate::config::parse(&root) {
+        match &old {
+            Some(old) => std::fs::write(&file, old)?,
+            None => std::fs::remove_file(&file)?,
+        }
+        return Err(e);
+    }
+
+    let program = Path::new(&command[0]);
+    if task.host
+        && crate::proc::which(program, std::env::var_os("PATH").as_deref(), &root).is_none()
+    {
+        eprintln!(
+            "zox: warning: {} is not on PATH; the task runs it from there",
+            program.display()
+        );
+    }
+    let mut out = format!(
+        "Added {name} to {}: runs `{}` {phrase}.\n",
+        shown.display(),
+        command.join(" ")
+    );
+    if dropped {
+        out += "zox left out the leading `uv run`: in a task it would run in .venv, not in the \
+                task's own environment.\n";
+    }
+    if root != cwd {
+        out += &format!(
+            "Its commands run from the project root, {}.\n",
+            root.display()
+        );
+    }
+    let mut cli = <crate::cli::Cli as clap::CommandFactory>::command();
+    cli.build();
+    out += &match cli.get_subcommands().any(|c| c.get_name() == name) {
+        true => format!(
+            "`zox {name}` is zox's own command, so this task runs only as `zox run {name}`.\n"
+        ),
+        false => format!("Run it with `zox run {name}`.\n"),
+    };
+    crate::emit(&out)?;
+    Ok(ExitCode::SUCCESS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

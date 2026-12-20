@@ -102,6 +102,7 @@ fn table(text: &str, task: &str) -> String {
         .find(|t| t.trim_start().starts_with(&header));
     found
         .unwrap_or_else(|| panic!("no {header} in {text}"))
+        .trim()
         .to_string()
 }
 
@@ -377,4 +378,264 @@ testpaths = ["tests"]
             .find(|t| t["id"] == id);
         assert_eq!(t.unwrap()["outcome"], "passed", "{r:#}");
     }
+}
+
+/// `zox add ARGS` in `dir`, with `PATH` set to `path` when given.
+fn add(dir: &Path, args: &[&str], path: Option<&Path>) -> Output {
+    let mut c = command(env!("CARGO_BIN_EXE_zox"));
+    c.arg("add").args(args).current_dir(dir);
+    if let Some(path) = path {
+        c.env("PATH", path);
+    }
+    c.output().unwrap()
+}
+
+/// `common::PYPROJECT` with `groups` as its `[dependency-groups]`.
+fn grouped(groups: &str) -> String {
+    format!("{}\n[dependency-groups]\n{groups}", common::PYPROJECT)
+}
+
+/// Runs `zox add ARGS` in `dir`, which must succeed, and returns pyproject.toml.
+fn added(dir: &Path, args: &[&str]) -> String {
+    let o = add(dir, args, None);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    read(dir, "pyproject.toml")
+}
+
+#[test]
+fn add_writes_a_host_task_into_a_new_tool_zox_section() {
+    let dir = locked(common::PYPROJECT);
+    let empty = TempDir::new().unwrap();
+    let o = add(
+        dir.path(),
+        &["docs", "--", "mkdocs", "build"],
+        Some(empty.path()),
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let text = read(dir.path(), "pyproject.toml");
+    let task =
+        "\n[tool.zox.tasks.docs]\nruntime = \"host\"\ncommands = [[\"mkdocs\", \"build\"]]\n";
+    assert_eq!(text, format!("{}{task}", common::PYPROJECT));
+    assert!(
+        stderr(&o).contains("zox: warning:") && stderr(&o).contains("mkdocs"),
+        "{}",
+        stderr(&o)
+    );
+    assert!(stdout(&o).contains("runtime"), "{}", stdout(&o));
+    toml10::from_str::<toml10::Table>(&text).unwrap();
+}
+
+#[test]
+fn add_uses_the_group_named_like_the_task() {
+    let dir = locked(&grouped("docs = [\"mkdocs-material\"]\n"));
+    let text = added(dir.path(), &["docs", "--", "mkdocs", "build"]);
+    let task = "[tool.zox.tasks.docs]\npackage = \"editable\"\ngroups = [\"docs\"]\ncommands = [[\"mkdocs\", \"build\"]]\n";
+    assert!(text.ends_with(task), "{text}");
+}
+
+#[test]
+fn add_matches_a_known_tool_through_python_dash_m() {
+    let dir = common::project("[dependency-groups]\ndev = [\"pytest\"]\n");
+    let t = table(
+        &added(dir.path(), &["t", "--", "python", "-m", "pytest"]),
+        "t",
+    );
+    assert_eq!(
+        t,
+        "[tool.zox.tasks.t]\npackage = \"wheel\"\ngroups = [\"dev\"]\ncommands = [[\"python\", \"-m\", \"pytest\"]]"
+    );
+    // Plain `python` gets what `uv run python` gets.
+    let t = table(
+        &added(dir.path(), &["s", "--", "python", "-c", "pass"]),
+        "s",
+    );
+    assert!(
+        t.contains("\npackage = \"editable\"\ngroups = [\"dev\"]\n"),
+        "{t}"
+    );
+}
+
+#[test]
+fn add_matches_a_listed_package() {
+    let dir = locked(&grouped("tools = [\"mkdocs\"]\n"));
+    let t = table(
+        &added(dir.path(), &["site", "--", "mkdocs", "build"]),
+        "site",
+    );
+    assert!(
+        t.contains("\npackage = \"editable\"\ngroups = [\"tools\"]\n"),
+        "{t}"
+    );
+}
+
+#[test]
+fn add_finds_a_program_in_the_projects_venv() {
+    let dir = locked(&grouped("dev = [\"sphinx\"]\n"));
+    let (bin, exe) = match cfg!(windows) {
+        true => (".venv/Scripts", "sphinx-build.exe"),
+        false => (".venv/bin", "sphinx-build"),
+    };
+    std::fs::create_dir_all(dir.path().join(bin)).unwrap();
+    let exe = dir.path().join(bin).join(exe);
+    std::fs::write(&exe, "").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let t = table(
+        &added(dir.path(), &["html", "--", "sphinx-build", "docs", "out"]),
+        "html",
+    );
+    assert!(
+        t.contains("\npackage = \"editable\"\ngroups = [\"dev\"]\n"),
+        "{t}"
+    );
+    assert!(!t.contains("runtime"), "{t}");
+}
+
+#[test]
+fn add_keeps_braces_literal() {
+    let dir = locked(common::PYPROJECT);
+    let t = table(
+        &added(
+            dir.path(),
+            &["f", "--", "find", ".", "-exec", "rm", "{}", "+"],
+        ),
+        "f",
+    );
+    assert!(
+        t.ends_with("\ncommands = [[\"find\", \".\", \"-exec\", \"rm\", \"{{}}\", \"+\"]]"),
+        "{t}"
+    );
+    let t = table(&added(dir.path(), &["t", "--", "pytest", "{posargs}"]), "t");
+    assert!(
+        t.ends_with("\ncommands = [[\"pytest\", \"{posargs}\"]]"),
+        "{t}"
+    );
+    let o = zox(dir.path(), &["graph", "f"], None);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+}
+
+#[test]
+fn add_drops_a_leading_uv_run() {
+    let dir = locked(&grouped("dev = [\"pytest\"]\n"));
+    let o = add(dir.path(), &["t", "--", "uv", "run", "pytest"], None);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(stdout(&o).contains("`uv run`"), "{}", stdout(&o));
+    let text = read(dir.path(), "pyproject.toml");
+    assert!(
+        table(&text, "t").ends_with("\ncommands = [[\"pytest\"]]"),
+        "{text}"
+    );
+    let o = add(
+        dir.path(),
+        &["u", "--", "uv", "run", "--group", "x", "pytest"],
+        None,
+    );
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+    assert_eq!(read(dir.path(), "pyproject.toml"), text);
+}
+
+#[test]
+fn add_quotes_a_name_that_is_not_a_bare_key() {
+    let dir = locked(common::PYPROJECT);
+    let text = added(dir.path(), &["docs.build", "--", "x"]);
+    assert!(
+        text.contains("\n[tool.zox.tasks.\"docs.build\"]\n"),
+        "{text}"
+    );
+    let o = zox(dir.path(), &["list"], None);
+    assert!(stdout(&o).contains("docs.build"), "{}", stdout(&o));
+}
+
+#[test]
+fn add_refuses_a_duplicate_and_zox_wheel() {
+    let dir = common::project("[tool.zox.tasks.t]\ncommands = [[\"x\"]]\n");
+    let before = read(dir.path(), "pyproject.toml");
+    for name in ["t", "zox-wheel", "a,b"] {
+        let o = add(dir.path(), &[name, "--", "x"], None);
+        assert_eq!(o.status.code(), Some(2), "{name}: {}", stderr(&o));
+        assert_eq!(read(dir.path(), "pyproject.toml"), before, "{name}");
+    }
+    let o = add(dir.path(), &["t", "--", "x"], None);
+    assert!(stderr(&o).contains("pyproject.toml"), "{}", stderr(&o));
+}
+
+#[test]
+fn add_allows_a_command_name() {
+    let dir = locked(common::PYPROJECT);
+    let o = add(dir.path(), &["init", "--", "x"], None);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert!(
+        stdout(&o).contains("only as `zox run init`"),
+        "{}",
+        stdout(&o)
+    );
+}
+
+#[test]
+fn add_from_a_subdirectory_says_where_commands_run() {
+    let dir = locked(common::PYPROJECT);
+    let sub = dir.path().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    let o = add(&sub, &["t", "--", "x"], None);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    let root = common::as_cwd(dir.path());
+    assert!(
+        stdout(&o).contains(&format!("project root, {}", root.display())),
+        "{}",
+        stdout(&o)
+    );
+    assert!(read(dir.path(), "pyproject.toml").contains("[tool.zox.tasks.t]"));
+}
+
+#[test]
+fn add_writes_zox_toml_without_a_pyproject() {
+    let dir = TempDir::new().unwrap();
+    let empty = TempDir::new().unwrap();
+    let o = add(dir.path(), &["t", "--", "x"], Some(empty.path()));
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_eq!(
+        read(dir.path(), "zox.toml"),
+        "[tasks.t]\nruntime = \"host\"\ncommands = [[\"x\"]]\n"
+    );
+}
+
+#[test]
+fn add_extends_an_empty_zox_toml() {
+    let dir = locked(common::PYPROJECT);
+    std::fs::write(dir.path().join("zox.toml"), "").unwrap();
+    let o = add(dir.path(), &["t", "--", "x"], None);
+    assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+    assert_eq!(read(dir.path(), "pyproject.toml"), common::PYPROJECT);
+    assert!(read(dir.path(), "zox.toml").starts_with("[tasks.t]\n"));
+}
+
+#[test]
+fn add_needs_a_command() {
+    let dir = locked(common::PYPROJECT);
+    for args in [&["t"][..], &["t", "--"], &["t", "--", "uv", "run"]] {
+        let o = add(dir.path(), args, None);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", stderr(&o));
+        assert!(
+            stderr(&o).contains("zox add NAME -- COMMAND"),
+            "{}",
+            stderr(&o)
+        );
+    }
+    assert_eq!(read(dir.path(), "pyproject.toml"), common::PYPROJECT);
+}
+
+#[test]
+fn add_refuses_an_inline_tasks_table() {
+    let text = format!(
+        "{}\n[tool.zox]\ntasks = {{ a = {{ commands = [[\"x\"]] }} }}\n",
+        common::PYPROJECT
+    );
+    let dir = locked(&text);
+    let o = add(dir.path(), &["t", "--", "x"], None);
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+    assert!(stderr(&o).contains("by hand"), "{}", stderr(&o));
+    assert_eq!(read(dir.path(), "pyproject.toml"), text);
 }

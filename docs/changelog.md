@@ -9,7 +9,11 @@ This page lists the changes in each release of zox, newest first.
   allows, each with the groups `uv run` would install. It asks nothing and leaves the rest of
   pyproject.toml as it was; `zox init --zox-toml` writes a zox.toml instead. In a project with
   no zox config, zox's error now points at it.
-- A task family named `init` now runs only as `zox run init`, as `list` and `graph` do.
+- `zox add NAME -- COMMAND` adds one task, in the environment `uv run` would give its command:
+  a known tool's groups, the group named NAME, or the group that lists the program; the default
+  groups for `python` or a program in `.venv`; and otherwise a host task.
+- A task family named `init` or `add` now runs only as `zox run init` or `zox run add`, as `list`
+  and `graph` do.
 
 ## 0.3.2 (2026-12-19)
 

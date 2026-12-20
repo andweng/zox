@@ -136,6 +136,9 @@ fn run(cli: Cli, posargs: Vec<String>) -> anyhow::Result<ExitCode> {
             }
             return zox::scaffold::init(&std::env::current_dir()?, args.zox_toml);
         }
+        Some(Cmd::Add(args)) => {
+            return zox::scaffold::add(&std::env::current_dir()?, &args.name, &posargs);
+        }
         Some(Cmd::Dev(args)) => return zox::dev::main(&args, &posargs),
         Some(Cmd::Run(args)) => return run_tasks(&args, posargs),
         None => return run_tasks(&cli.run, posargs),
