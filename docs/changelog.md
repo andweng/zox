@@ -6,8 +6,8 @@ This page lists the changes in each release of zox, newest first.
 
 - `zox init` writes tasks for the tools already in your dependency groups: `lint` for ruff,
   `type` for mypy, pyright or ty, and `test` for pytest on every Python `requires-python`
-  allows, each with the groups `uv run` would install. It asks nothing and leaves the rest of
-  pyproject.toml as it was; `zox init --zox-toml` writes a zox.toml instead. In a project with
+  allows; `type` and `test` get the groups `uv run` would install, and `lint` the group that lists
+  ruff. It asks nothing and leaves the rest of pyproject.toml as it was; `zox init --zox-toml` writes a zox.toml instead. In a project with
   no zox config, zox's error now points at it.
   [Add zox to a project you already have](how-to/existing-project.md) walks through it.
 - `zox add NAME -- COMMAND` adds one task, in the environment `uv run` would give its command:

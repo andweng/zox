@@ -55,9 +55,10 @@ zox run test -- -x
   groups lists, directly or through `include-group`. Other packages in your groups, such as
   plugins and type stubs, get no task.
 - **The groups.** `type` and `test` install the groups `uv run` installs (`dev`, or
-  `[tool.uv] default-groups` if you set it), so mypy and pytest see the same packages they see
-  under `uv run`. `lint` installs only the group that lists ruff: the group named `lint` if there
-  is one, else `dev`, else the first group that lists it.
+  `[tool.uv] default-groups` if you set it) when those have the tool, so mypy and pytest see the
+  same packages they see under `uv run`. Otherwise, and for `lint`, a task installs only the
+  group that lists its tool: the group named like the task if there is one, else `dev`, else the
+  first group that lists it.
 - **What gets installed.** ruff doesn't import your code, so `lint` installs no project. `type`
   installs it editable. `test` installs a wheel of your project when it has a build system and a
   `src/` layout, so it tests what your users install; otherwise it installs it editable, as
@@ -67,8 +68,8 @@ zox run test -- -x
   [`matrix`](../reference/configuration.md#matrix) if you don't support one. When
   `requires-python` uses something other than `>=`, `>`, `<=` and `<`, such as `==3.12.*`,
   `zox init` sets no Python and says why.
-- **mypy.** `mypy .` checks the whole project. If `[tool.mypy]` sets `files`, `zox init` writes a
-  bare `mypy`, which checks those.
+- **mypy.** `mypy .` checks the whole project. If mypy's config sets `files` (in mypy.ini,
+  `[tool.mypy]` or setup.cfg), `zox init` writes a bare `mypy`, which checks those.
 
 ## Add a task zox init doesn't know
 
@@ -80,8 +81,9 @@ zox add docs -- mkdocs build
 
 It picks the task's environment from the command, the first of these that matches:
 
-1. A tool `zox init` knows, run directly or as `python -m TOOL`: the groups and install
-   `zox init` would give it.
+1. A tool `zox init` knows, run directly or as `python -m TOOL`: the install `zox init` would
+   give it, with the group named NAME if that group has the tool, else the groups `zox init`
+   would pick.
 2. A dependency group named NAME: that group.
 3. A group that lists the command's program: that group.
 4. `python`, or a program in the project's `.venv` that another package brought, such as

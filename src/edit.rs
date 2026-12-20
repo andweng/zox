@@ -36,7 +36,12 @@ pub fn insert_task(text: &str, prefix: &str, name: &str, block: &str) -> anyhow:
     let block = block.replace('\n', nl);
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let blank = |l: &str| l.trim().is_empty();
-    let header = |l: &str| l.trim_start().starts_with('[');
+    let comment = |l: &str| l.trim_start().starts_with('#');
+    // An array element such as `["ruff", "check", "."],` has a comma; a header has none.
+    let header = |l: &str| {
+        let l = l.trim_start();
+        l.starts_with('[') && !l.split('#').next().unwrap_or("").contains(',')
+    };
     let zox = |l: &str| {
         let key = l.trim_start().trim_start_matches('[');
         key.starts_with(prefix) || key.starts_with(&format!("{}]", prefix.trim_end_matches('.')))
@@ -60,7 +65,12 @@ pub fn insert_task(text: &str, prefix: &str, name: &str, block: &str) -> anyhow:
             return lines.len();
         };
         let mut k = i + 1 + next;
-        while k > i + 1 && (blank(lines[k - 1]) || lines[k - 1].trim_start().starts_with('#')) {
+        // The comments right above the next header lead into it; a comment after a blank line
+        // stays with the table it ends.
+        while k > i + 1 && comment(lines[k - 1]) {
+            k -= 1;
+        }
+        while k > i + 1 && blank(lines[k - 1]) {
             k -= 1;
         }
         k
@@ -113,7 +123,8 @@ line-length = 100
 
     #[test]
     fn an_unindented_array_falls_back_to_the_end() {
-        let text = "[tool.zox.tasks.lint]\ncommands = [\n[\"ruff\", \"check\", \".\"],\n]\n\n[tool.ruff]\nx = 1\n";
+        // `["ruff"]` has no comma, so it looks like a header.
+        let text = "[tool.zox.tasks.lint]\ncommands = [\n[\"ruff\"]\n]\n\n[tool.ruff]\nx = 1\n";
         let out = docs(text).unwrap();
         assert!(out.parse::<toml::Table>().is_ok(), "{out}");
         assert!(out.starts_with(text) && out.ends_with(DOCS), "{out}");
@@ -134,6 +145,20 @@ line-length = 100
         let block = "[tasks.docs]\ncommands = [[\"mkdocs\", \"build\"]]\n";
         let out = insert_task(text, "", "docs", block).unwrap();
         assert_eq!(out, format!("{text}\n{block}"));
+    }
+
+    #[test]
+    fn multi_line_commands_keep_the_task_beside_its_siblings() {
+        let lint = "[tool.zox.tasks.lint]\ncommands = [\n    [\"ruff\", \"check\", \".\"],\n    [\"ruff\", \"format\", \"--check\", \".\"]\n]\n";
+        let out = docs(&format!("{lint}\n[tool.ruff]\nx = 1\n")).unwrap();
+        assert_eq!(out, format!("{lint}\n{DOCS}\n[tool.ruff]\nx = 1\n"));
+    }
+
+    #[test]
+    fn a_comment_after_the_last_setting_stays_with_its_table() {
+        let lint = "[tool.zox.tasks.lint]\ncommands = [[\"x\"]]\n# cpus = 2\n";
+        let out = docs(&format!("{lint}\n[tool.ruff]\nx = 1\n")).unwrap();
+        assert_eq!(out, format!("{lint}\n{DOCS}\n[tool.ruff]\nx = 1\n"));
     }
 
     #[test]

@@ -445,6 +445,18 @@ fn add_matches_a_known_tool_through_python_dash_m() {
 }
 
 #[test]
+fn add_prefers_a_group_named_like_the_task_for_a_known_tool() {
+    let dir = locked(&grouped(
+        "dev = [\"pytest\"]\nbench = [\"pytest\", \"pytest-benchmark\"]\n",
+    ));
+    let t = table(
+        &added(dir.path(), &["bench", "--", "pytest", "benchmarks"]),
+        "bench",
+    );
+    assert!(t.contains("\ngroups = [\"bench\"]\n"), "{t}");
+}
+
+#[test]
 fn add_matches_a_listed_package() {
     let dir = locked(&grouped("tools = [\"mkdocs\"]\n"));
     let t = table(

@@ -76,7 +76,7 @@ impl Facts {
             default_groups,
             build_system: doc.contains_key("build-system"),
             src_layout: root.join("src").is_dir(),
-            mypy_files: tool("mypy").and_then(|m| m.get("files")).is_some(),
+            mypy_files: mypy_files(tool("mypy"), root),
             requires_python: doc
                 .get("project")
                 .and_then(|p| p.get("requires-python"))
@@ -125,6 +125,39 @@ impl Facts {
         let reached = self.default_groups.iter().any(|g| self.reaches(g, package));
         reached.then(|| self.default_groups.clone())
     }
+}
+
+/// Whether the config mypy reads sets `files`: mypy.ini, else .mypy.ini, else `[tool.mypy]`,
+/// else setup.cfg's `[mypy]`.
+fn mypy_files(tool_mypy: Option<&toml::Value>, root: &Path) -> bool {
+    // ponytail: a line scan of the INI files, not configparser; continuation lines and
+    // `files` in a `[mypy-PATTERN]` section aren't told apart from the rest.
+    let ini = |name: &str| {
+        let text = std::fs::read_to_string(root.join(name)).ok()?;
+        let (mut section, mut found, mut files) = ("", false, false);
+        for line in text.lines().map(str::trim) {
+            if let Some(s) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                section = s.trim();
+                found |= section == "mypy";
+            } else if section == "mypy" {
+                files |= line
+                    .split(['=', ':'])
+                    .next()
+                    .is_some_and(|k| k.trim() == "files");
+            }
+        }
+        Some((found, files))
+    };
+    let first = |name| ini(name).map(|(_, files)| files);
+    first("mypy.ini")
+        .or_else(|| first(".mypy.ini"))
+        .or_else(|| tool_mypy.map(|m| m.get("files").is_some()))
+        .or_else(|| {
+            ini("setup.cfg")
+                .filter(|&(found, _)| found)
+                .map(|(_, files)| files)
+        })
+        .unwrap_or(false)
 }
 
 /// A package name as PEP 503 compares it: lowercase, each run of `-`, `_` and `.` one `-`.
@@ -509,7 +542,12 @@ pub fn add_task(
         .and_then(|(row, _)| known_task(f?, row, &tool));
     let editable = Some("editable");
     let (host, package, groups) = if let Some(k) = known {
-        (false, k.package, k.groups)
+        // A group named like the task, with the tool in it, holds what this command needs:
+        // `bench = ["pytest", "pytest-benchmark"]`.
+        match f {
+            Some(f) if f.reaches(name, &tool) => (false, k.package, vec![name.to_string()]),
+            _ => (false, k.package, k.groups),
+        }
     } else if let Some(f) = f
         && f.groups.contains_key(name)
     {
@@ -747,6 +785,32 @@ b = [{include-group = "a"}]
         let e = pythons(UV_PYTHONS, None).unwrap_err();
         assert!(e.contains("requires-python"), "{e}");
         assert!(pythons("not json", Some(">=3.12")).is_err());
+    }
+
+    #[test]
+    fn mypy_files_follows_the_config_mypy_reads() {
+        let files = |configs: &[(&str, &str)]| {
+            let dir = tempfile::TempDir::new().unwrap();
+            for (name, text) in configs {
+                std::fs::write(dir.path().join(name), text).unwrap();
+            }
+            Facts::read(dir.path()).unwrap().mypy_files
+        };
+        let tool_mypy = ("pyproject.toml", "[tool.mypy]\nfiles = [\"src\"]\n");
+        let no_tool = ("pyproject.toml", "[project]\nname = \"p\"\n");
+        assert!(files(&[no_tool, ("mypy.ini", "[mypy]\nfiles = src\n")]));
+        assert!(files(&[no_tool, (".mypy.ini", "[mypy]\nfiles: src\n")]));
+        assert!(files(&[
+            no_tool,
+            ("setup.cfg", "[metadata]\nname = p\n\n[mypy]\nfiles = src\n")
+        ]));
+        // mypy reads mypy.ini first, and setup.cfg only when it has a [mypy] section.
+        assert!(!files(&[
+            tool_mypy,
+            ("mypy.ini", "[mypy]\nstrict = True\n")
+        ]));
+        assert!(files(&[tool_mypy, ("setup.cfg", "[flake8]\nfiles = x\n")]));
+        assert!(!files(&[no_tool, ("setup.cfg", "[flake8]\nfiles = x\n")]));
     }
 
     #[test]
