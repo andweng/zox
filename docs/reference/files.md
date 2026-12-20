@@ -224,6 +224,7 @@ Git Bash script must spell the name in upper case, as `$PROGRAMFILES`.
 | `XDG_CACHE_HOME` | When `ZOX_CACHE_DIR` is unset and this is an absolute path, zox's cache directory is `$XDG_CACHE_HOME/zox`. |
 | `HOME` | When neither is set, zox's cache directory is `$HOME/.cache/zox`. |
 | `LOCALAPPDATA` | On Windows, when `ZOX_CACHE_DIR` is unset, zox's cache directory is `%LOCALAPPDATA%\zox`. |
+| `ZOX_COMPLETE` | When set to a shell's name (`bash`, `zsh`, `fish`, `powershell` or `elvish`), zox prints that shell's completion script, or answers its completion request, instead of running. The bash, zsh and elvish scripts set `_CLAP_COMPLETE_INDEX` to the position of the word being completed. Empty or `0` is the same as unset; any other value is an error. See [Turn on tab completion](../getting-started.md#turn-on-tab-completion). |
 | `PATHEXT` | On Windows, the extensions zox tries, in order, when a command names a program without one. Unset, it is `.COM;.EXE;.BAT;.CMD`. |
 
 ### Variables zox sets for tasks

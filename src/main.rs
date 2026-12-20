@@ -10,6 +10,10 @@ use zox::sched::Outcome;
 use zox::{config, emit, select, term};
 
 fn main() -> ExitCode {
+    // A shell asking for completions gets them, and zox exits before anything else prints.
+    clap_complete::CompleteEnv::with_factory(zox::cli::completing)
+        .var("ZOX_COMPLETE")
+        .complete();
     match args().and_then(|(left, posargs)| run(parse(left)?, posargs)) {
         Ok(code) => code,
         Err(e) => {

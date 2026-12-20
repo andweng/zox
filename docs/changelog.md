@@ -6,6 +6,9 @@ This page lists the changes in each release of zox, newest first.
 
 - `.zox/logs` keeps the last 10 runs: each run removes the logs of older runs that have ended,
   and any wheels they left in the cache.
+- Tab completion for bash, zsh, fish and PowerShell: task families, their options, and the
+  values of `-m`. [Getting started](getting-started.md#turn-on-tab-completion) shows how to turn
+  it on.
 
 ## 0.3.1 (2026-12-19)
 

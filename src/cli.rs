@@ -1,7 +1,10 @@
 //! The command line: `zox`'s commands, flags and their help, which the docs' command-line
 //! page is generated from.
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use crate::options::Kind;
+use clap::{Args, Parser, Subcommand, ValueEnum, ValueHint};
+use clap_complete::engine::{ArgValueCompleter, CompletionCandidate};
+use std::ffi::OsStr;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
@@ -40,7 +43,7 @@ pub enum CacheCmd {
     /// Remove the current project's cache, or each named project's.
     Clean {
         /// A project directory, as `zox cache list` shows it; the project need not exist.
-        #[arg(value_name = "PROJECT")]
+        #[arg(value_name = "PROJECT", value_hint = ValueHint::DirPath)]
         projects: Vec<PathBuf>,
     },
 }
@@ -49,10 +52,14 @@ pub enum CacheCmd {
 pub struct Selection {
     /// Task families or exact task IDs, each followed by its options (`TARGET --help` lists
     /// them); defaults to tasks with `default = true`. Arguments after `--` go to `{posargs}`.
-    #[arg(trailing_var_arg = true, value_name = "TARGET [OPTION]...")]
+    #[arg(
+        trailing_var_arg = true,
+        value_name = "TARGET [OPTION]...",
+        add = ArgValueCompleter::new(targets)
+    )]
     pub targets: Vec<String>,
     /// Matrix filter, repeatable: values for one key are ORed, keys are ANDed.
-    #[arg(short = 'm', value_name = "KEY=VALUE")]
+    #[arg(short = 'm', value_name = "KEY=VALUE", add = ArgValueCompleter::new(matrix))]
     pub matrix: Vec<String>,
 }
 
@@ -77,7 +84,7 @@ pub struct RunArgs {
 #[derive(Args)]
 pub struct DevArgs {
     /// Build in DIR, this once, instead of .venv or $UV_PROJECT_ENVIRONMENT.
-    #[arg(long, value_name = "DIR")]
+    #[arg(long, value_name = "DIR", value_hint = ValueHint::DirPath)]
     pub path: Option<PathBuf>,
     /// Ask for every option again instead of reusing the answers saved in .zox/dev.toml.
     #[arg(long)]
@@ -104,4 +111,157 @@ pub struct GraphArgs {
 pub enum Format {
     Json,
     Dot,
+}
+
+/// The project zox would run in, for tab completion: `None` outside one, or if its config has
+/// an error.
+fn project() -> Option<crate::config::Project> {
+    let root = crate::config::find_root(&std::env::current_dir().ok()?).ok()?;
+    crate::config::parse(&root).ok()
+}
+
+/// The words before the one being completed, after `zox`: the shell sends `zox -- zox WORDS`,
+/// with the index of the current word if it may not be the last.
+fn words_before() -> Vec<String> {
+    let words: Vec<String> = std::env::args_os()
+        .map(|a| a.to_string_lossy().into_owned())
+        .skip_while(|a| a != "--")
+        .skip(2)
+        .collect();
+    // The index counts `zox` too; without one, the current word is the last.
+    let index = std::env::var("_CLAP_COMPLETE_INDEX").ok();
+    let current = match index.and_then(|i| i.parse::<usize>().ok()) {
+        Some(i) => i.saturating_sub(1),
+        None => words.len().saturating_sub(1),
+    };
+    // bash splits a word at each `=`, as `test[python`, `=`, `3.12]`: join it back.
+    let (mut before, mut glue) = (Vec::<String>::new(), false);
+    for w in words.into_iter().take(current) {
+        match before.last_mut() {
+            Some(last) if glue || w == "=" => {
+                last.push_str(&w);
+                glue = w == "=";
+            }
+            _ => before.push(w),
+        }
+    }
+    before
+}
+
+/// The family a word on the command line names, as a family or a task ID.
+fn family<'a>(p: &'a crate::config::Project, word: &str) -> Option<&'a str> {
+    let cell = p.cells().find(|c| c.id == word || c.family == word)?;
+    Some(&cell.family)
+}
+
+/// The matrix key whose value is being completed, when bash split `-m KEY=VALUE` at the `=`:
+/// the word before is `-m`, then `KEY=` or, with nothing after the `=`, `KEY`.
+fn split_key(before: &[String]) -> Option<&str> {
+    let [.., m, pair] = before else { return None };
+    let key = pair
+        .strip_suffix('=')
+        .or((!pair.contains('=')).then_some(pair))?;
+    (m == "-m").then_some(key)
+}
+
+/// The command line as tab completion sees it. After a target, or in bash's split `-m KEY=`,
+/// zox's own flags and commands would be an error, so they are hidden there.
+/// ponytail: clap still offers a hidden flag when it is the only match (`--f` gives
+/// `--fail-fast`); filter the engine's candidates ourselves if that misleads.
+pub fn completing() -> clap::Command {
+    let cmd = <Cli as clap::CommandFactory>::command();
+    let Some(p) = project() else { return cmd };
+    let before = words_before();
+    // `TARGET --help` lists a task's options; after `-m KEY=` it would be a value.
+    let splitting = split_key(&before).is_some();
+    if !splitting && !before.iter().any(|w| family(&p, w).is_some()) {
+        return cmd;
+    }
+    let hide = |c: clap::Command| {
+        c.mut_args(|a| {
+            if a.get_id() == "targets" {
+                a
+            } else {
+                a.hide(true)
+            }
+        })
+        .disable_help_flag(splitting)
+    };
+    let cmd = hide(cmd)
+        .disable_help_subcommand(true)
+        .disable_version_flag(true);
+    ["run", "graph"]
+        .into_iter()
+        .fold(cmd, |c, name| c.mut_subcommand(name, hide))
+        .mut_subcommands(|c| c.hide(true))
+}
+
+/// The `candidates` that start with `current`.
+fn starting(current: &str, candidates: Vec<CompletionCandidate>) -> Vec<CompletionCandidate> {
+    let keep = |c: &CompletionCandidate| c.get_value().to_string_lossy().starts_with(current);
+    candidates.into_iter().filter(keep).collect()
+}
+
+/// A target's completions: the project's task families, or the options of the last one named,
+/// or a choice option's choices after the option.
+fn targets(current: &OsStr) -> Vec<CompletionCandidate> {
+    let (Some(p), Some(current)) = (project(), current.to_str()) else {
+        return vec![];
+    };
+    let before = words_before();
+    if before.iter().any(|w| w == "--") {
+        return vec![];
+    }
+    // bash splits `-m KEY=VALUE` at the `=`, which makes the value look like a target.
+    if let Some(key) = split_key(&before) {
+        let values = pairs(&p).into_iter().filter(|(k, _)| k == key);
+        return starting(current, values.map(|(_, v)| v.into()).collect());
+    }
+    let named = before
+        .iter()
+        .rev()
+        .find_map(|w| Some(p.options(family(&p, w)?)));
+    if let Some(decls) = named {
+        let option = before.last().and_then(|w| decls.get(w.strip_prefix("--")?));
+        if let Some(d) = option.filter(|d| d.kind != Kind::Flag) {
+            let choices = match &d.kind {
+                Kind::Choice(c) => c.iter().map(CompletionCandidate::new).collect(),
+                _ => vec![],
+            };
+            return starting(current, choices);
+        }
+        if current.starts_with('-') {
+            let mut flags = vec![];
+            for (name, d) in decls {
+                let help = d.help.clone().map(Into::into);
+                flags.push(CompletionCandidate::new(format!("--{name}")).help(help));
+                if d.kind == Kind::Flag {
+                    flags.push(CompletionCandidate::new(format!("--no-{name}")));
+                }
+            }
+            return starting(current, flags);
+        }
+    }
+    let mut families: Vec<&str> = p.cells().map(|c| c.family.as_str()).collect();
+    families.dedup();
+    starting(
+        current,
+        families.into_iter().map(CompletionCandidate::new).collect(),
+    )
+}
+
+/// A matrix filter's completions: every `KEY=VALUE` the project's tasks have.
+fn matrix(current: &OsStr) -> Vec<CompletionCandidate> {
+    let (Some(p), Some(current)) = (project(), current.to_str()) else {
+        return vec![];
+    };
+    let pairs = pairs(&p)
+        .into_iter()
+        .map(|(k, v)| format!("{k}={v}").into());
+    starting(current, pairs.collect())
+}
+
+/// Every matrix key and value the project's tasks have, sorted.
+fn pairs(p: &crate::config::Project) -> std::collections::BTreeSet<(String, String)> {
+    p.cells().flat_map(|c| c.params.clone()).collect()
 }
