@@ -2,7 +2,7 @@
 
 This page lists the changes in each release of zox, newest first.
 
-## Unreleased
+## 0.3.2 (2026-12-19)
 
 - `.zox/logs` keeps the last 10 runs: each run removes the logs of older runs that have ended,
   and any wheels they left in the cache.

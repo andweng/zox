@@ -123,7 +123,7 @@ zox:
 `uvx zox` runs the newest release of zox. To keep a new release from changing what CI does, pin it:
 
 ```sh
-uvx zox@0.3.1
+uvx zox@0.3.2
 ```
 
 ## The output
