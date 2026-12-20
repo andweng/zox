@@ -455,9 +455,9 @@ is no matrix, and otherwise the family name followed by the task's matrix values
 On the command line, a family name selects every task in the family and an ID selects one task.
 Quote IDs in the shell, since `[` and `]` are special to it: `zox run 'test[python=3.13]'`.
 
-`zox NAME` runs the command `NAME` when there is one, so a family named `run`, `list`, `graph`,
-`cache`, `dev` or `help` runs only as `zox run NAME`. A family named `dev` also stops `zox dev`,
-which says so rather than guess which one you meant.
+`zox NAME` runs the command `NAME` when there is one, so a family named `run`, `init`, `add`,
+`list`, `graph`, `cache`, `dev` or `help` runs only as `zox run NAME`. A family named `dev`
+also stops `zox dev`, which says so rather than guess which one you meant.
 
 Family names, matrix keys and matrix values can't be empty or contain `,`, `[`, `]`, `=`, `"`,
 `\` or control characters. The family name `zox-wheel` is reserved for wheel builds.

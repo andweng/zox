@@ -1,0 +1,14 @@
+[tasks.lint]
+groups = ["lint"]
+commands = [["ruff", "check", "."]]
+
+[tasks.type]
+package = "editable"
+groups = ["dev"]
+commands = [["mypy", "."]]
+
+[tasks.test]
+package = "wheel"
+groups = ["dev"]
+matrix = { python = ["3.12", "3.13", "3.14"] }
+commands = [["pytest", "{posargs}"]]

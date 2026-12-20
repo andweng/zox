@@ -10,6 +10,8 @@ zox <COMMAND>
 ```
 
 - [`zox run`](#zox-run): Run the selected tasks (the default command).
+- [`zox init`](#zox-init): Write tasks for the tools in the project's dependency groups.
+- [`zox add`](#zox-add): Add a task that runs COMMAND, given after `--`.
 - [`zox list`](#zox-list): List every task in declaration order.
 - [`zox graph`](#zox-graph): Print the exact plan `run` would execute.
 - [`zox dev`](#zox-dev): Build the project's dev environment (.venv by default) from the choices in [dev].
@@ -29,6 +31,26 @@ zox run [OPTIONS] [TARGET [OPTION]...]...
 - `--fail-fast`: Cancel running tasks and start no more after the first failure.
 - `--tail N`: Output lines under each running task in the live display (0 for none). Default: `5`.
 - `--verbose`: Stream every output line with a task prefix instead of the live display.
+
+## `zox init`
+
+Write tasks for the tools in the project's dependency groups.
+
+```text
+zox init [OPTIONS]
+```
+
+- `--zox-toml`: Write zox.toml beside pyproject.toml instead of a [tool.zox] table.
+
+## `zox add`
+
+Add a task that runs COMMAND, given after `--`.
+
+```text
+zox add <NAME> -- <COMMAND>...
+```
+
+- `NAME`: The task's name.
 
 ## `zox list`
 

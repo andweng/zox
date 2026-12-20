@@ -1,0 +1,14 @@
+[tool.zox.tasks.lint]
+groups = ["lint"]
+commands = [["ruff", "check", "."]]
+
+[tool.zox.tasks.type]
+package = "editable"
+groups = ["dev"]
+commands = [["mypy", "."]]
+
+[tool.zox.tasks.test]
+package = "wheel"
+groups = ["dev"]
+matrix = { python = ["3.12", "3.13", "3.14"] }
+commands = [["pytest", "{posargs}"]]

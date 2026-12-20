@@ -20,6 +20,7 @@ nav = [
   "index.md",
   "getting-started.md",
   { "How-to guides" = [
+    "how-to/existing-project.md",
     "how-to/from-tox.md",
     "how-to/from-nox.md",
     "how-to/versions.md",

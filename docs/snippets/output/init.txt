@@ -1,0 +1,8 @@
+Found ruff, mypy and pytest in your dependency groups.
+Added to pyproject.toml:
+  lint  ruff check .      (group lint)
+  type  mypy .            (group dev)
+  test  pytest {posargs}  (group dev), on Python 3.12, 3.13 and 3.14
+test installs a wheel of your project, so it tests what your users install.
+test runs on every Python requires-python allows; trim the list if you don't support one.
+Add more with `zox add NAME -- COMMAND`. Run `zox` to run them, or `zox graph` to see the plan.

@@ -54,6 +54,9 @@ values of `-m`. Add the line for your shell to its startup file, then open a new
 
 ## Set up a project
 
+Already have a uv project? [Add zox to an existing project](how-to/existing-project.md)
+shows `zox init`, which writes tasks for the tools in its dependency groups.
+
 Start a project with uv. `--package` gives it a `src/hello` package and a build system, which
 zox needs to build a wheel of it later on:
 

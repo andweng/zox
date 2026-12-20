@@ -24,7 +24,7 @@ const VALUE: &str = "value";
 /// The key of a conditional dependency, `{ task, when, unless }`.
 const TASK: &str = "task";
 /// Family name reserved for synthesized wheel build nodes.
-const WHEEL: &str = "zox-wheel";
+pub(crate) const WHEEL: &str = "zox-wheel";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -179,19 +179,34 @@ fn zox_table(doc: &toml::Table) -> Option<&toml::Value> {
 }
 
 /// The nearest directory at or above `start` with a `zox.toml`, or a `pyproject.toml` with a
-/// `[tool.zox]` table.
-pub fn find_root(start: &Path) -> anyhow::Result<PathBuf> {
+/// `[tool.zox]` table; `None` if there is none.
+pub fn locate(start: &Path) -> anyhow::Result<Option<PathBuf>> {
     for dir in start.ancestors() {
         let file = dir.join("pyproject.toml");
         if dir.join("zox.toml").is_file()
             || (file.is_file() && zox_table(&read_toml(&file)?.1).is_some())
         {
-            return Ok(dir.to_path_buf());
+            return Ok(Some(dir.to_path_buf()));
         }
     }
+    Ok(None)
+}
+
+/// `locate`, or an error that points a project without zox config at `zox init`.
+pub fn find_root(start: &Path) -> anyhow::Result<PathBuf> {
+    if let Some(root) = locate(start)? {
+        return Ok(root);
+    }
+    let hint = match start
+        .ancestors()
+        .any(|d| d.join("pyproject.toml").is_file())
+    {
+        true => "; run `zox init` to add tasks for the tools in its dependency groups",
+        false => "",
+    };
     bail!(
         "no zox.toml, and no pyproject.toml with a [tool.zox] table, in {} or any parent \
-         directory",
+         directory{hint}",
         start.display()
     )
 }
@@ -625,7 +640,7 @@ fn id_safe(s: &str) -> bool {
     !s.is_empty() && !s.contains(FORBIDDEN) && !s.contains(char::is_control)
 }
 
-fn check_name(what: &str, name: &str) -> anyhow::Result<()> {
+pub(crate) fn check_name(what: &str, name: &str) -> anyhow::Result<()> {
     if !id_safe(name) {
         bail!(
             "{what} {name:?} must be non-empty and must not contain , [ ] = \" \\ or control characters"

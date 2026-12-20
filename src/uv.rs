@@ -71,18 +71,22 @@ pub fn parse_version(stdout: &str) -> Option<(u64, u64, u64)> {
 }
 
 /// `ZOX_UV_BIN`, else `uv` on `PATH`, as an absolute path (uv runs from the project root, not
-/// the caller's directory), checked against `MIN_UV`; `None` if cancelled first.
-pub async fn discover(cancel: watch::Receiver<Stop>) -> anyhow::Result<Option<Uv>> {
+/// the caller's directory).
+pub fn bin() -> anyhow::Result<PathBuf> {
     let bin = std::env::var_os("ZOX_UV_BIN").map_or_else(|| "uv".into(), PathBuf::from);
     let cwd = std::env::current_dir()?;
     let path = std::env::var_os("PATH");
-    let Some(abs) = which(&bin, path.as_deref(), &cwd) else {
-        bail!(
+    which(&bin, path.as_deref(), &cwd).with_context(|| {
+        format!(
             "uv not found ({}; set ZOX_UV_BIN or add it to PATH); install it from {INSTALL_URL}",
             bin.display()
-        );
-    };
-    probe(abs, cancel).await
+        )
+    })
+}
+
+/// `bin()`, checked against `MIN_UV`; `None` if cancelled first.
+pub async fn discover(cancel: watch::Receiver<Stop>) -> anyhow::Result<Option<Uv>> {
+    probe(bin()?, cancel).await
 }
 
 /// Runs `bin --version` and checks it against `MIN_UV`; `None` if cancelled first, with the
