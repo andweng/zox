@@ -5,16 +5,17 @@ environment variables zox reads and sets, and its exit codes.
 
 ## The .zox directory
 
-zox keeps each run's logs, the lock files that let runs share a project, and the answers
-`zox dev` last built with, in `.zox/` at the project root. The first run creates it with a
-`.gitignore` of `*`, so git ignores the whole directory; if you replace that `.gitignore` with
+zox keeps the logs of the last 10 runs, the lock files that let runs share a project, and the
+answers `zox dev` last built with, in `.zox/` at the project root. The first run creates it with
+a `.gitignore` of `*`, so git ignores the whole directory; if you replace that `.gitignore` with
 your own, zox leaves it alone. You can delete `.zox/` whenever no run is in progress: the next run
 recreates what it needs, and the next `zox dev` asks its questions again.
 
 ```text
 .zox/
 ├── .gitignore
-├── logs/<run_id>/            one directory per run
+├── logs/<run_id>/            one directory per run; each run removes all but the last 10
+│   ├── run.lock              held while the run is going, so no other run removes it
 │   ├── plan.json
 │   ├── report.json
 │   └── <slug>.log            one log per task and per build
@@ -54,7 +55,7 @@ directory:
 ├── envs/<slug>/              one virtual environment per task
 ├── manifests/<env_id>.json   what each environment was built from
 ├── tmp/<slug>/               each task's ZOX_TMPDIR, kept between runs
-├── wheels/<run_id>/<slug>/   built wheels, removed when the run ends
+├── wheels/<run_id>/<slug>/   built wheels, removed when the run ends, or with the run's logs if it was killed
 ├── project                   the project's path, rewritten by every run
 └── in-use.lock               held while a run uses the entry
 ```
@@ -223,6 +224,7 @@ Git Bash script must spell the name in upper case, as `$PROGRAMFILES`.
 | `XDG_CACHE_HOME` | When `ZOX_CACHE_DIR` is unset and this is an absolute path, zox's cache directory is `$XDG_CACHE_HOME/zox`. |
 | `HOME` | When neither is set, zox's cache directory is `$HOME/.cache/zox`. |
 | `LOCALAPPDATA` | On Windows, when `ZOX_CACHE_DIR` is unset, zox's cache directory is `%LOCALAPPDATA%\zox`. |
+| `ZOX_COMPLETE` | When set to a shell's name (`bash`, `zsh`, `fish`, `powershell` or `elvish`), zox prints that shell's completion script, or answers its completion request, instead of running. The bash, zsh and elvish scripts set `_CLAP_COMPLETE_INDEX` to the position of the word being completed. Empty or `0` is the same as unset; any other value is an error. See [Turn on tab completion](../getting-started.md#turn-on-tab-completion). |
 | `PATHEXT` | On Windows, the extensions zox tries, in order, when a command names a program without one. Unset, it is `.COM;.EXE;.BAT;.CMD`. |
 
 ### Variables zox sets for tasks

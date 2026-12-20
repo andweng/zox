@@ -1,12 +1,15 @@
-# Builds and checks the docs site on every push and pull request. The deploy job publishes the site
-# to GitHub Pages for each release tag (v*), so the site matches the zox on PyPI, or when run by
-# hand; both once the repository variable DEPLOY_DOCS is set to "true".
+# Builds and checks the docs site on every push to a branch and every pull request. The deploy job
+# publishes the site to GitHub Pages when release.yml calls this for a release tag (v*), once the
+# release is out, so the site matches the zox on PyPI, or when run by hand; both once the
+# repository variable DEPLOY_DOCS is set to "true".
 name: docs
 
 on:
   push:
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read

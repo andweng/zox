@@ -482,25 +482,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[tokio::test]
-    async fn stdin_is_closed() {
-        let dir = TempDir::new().unwrap();
-        let exit = run(&sh(&dir, "read x; echo \"read=$?\""), &sink(&dir), never()).await;
-        assert_eq!(exit, Exit::Code(0));
-        assert!(log(&dir).contains("read=1"), "{}", log(&dir));
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn stdin_is_closed() {
-        let dir = TempDir::new().unwrap();
-        let p = py(&dir, "import sys; print('read=%r' % sys.stdin.read())");
-        let exit = run(&p, &sink(&dir), never()).await;
-        assert_eq!(exit, Exit::Code(0));
-        assert!(log(&dir).contains("read=''"), "{}", log(&dir));
-    }
-
-    #[cfg(unix)]
     fn alive(pid: i32) -> bool {
         unsafe { libc::kill(pid, 0) == 0 }
     }

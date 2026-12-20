@@ -521,6 +521,7 @@ pub async fn run(g: &TaskGraph, root: &Path, o: &RunOpts) -> anyhow::Result<Repo
     std::fs::create_dir_all(&parent)
         .with_context(|| format!("cannot create {}", parent.display()))?;
     let (run_id, logs) = claim(&parent, &base)?;
+    let going = running(&logs)?;
     let nodes: Vec<(String, PathBuf)> = topo_order(g)?
         .into_iter()
         .map(|id| {
@@ -543,10 +544,68 @@ pub async fn run(g: &TaskGraph, root: &Path, o: &RunOpts) -> anyhow::Result<Repo
     if report.is_err() {
         printer.abort();
         // A run that ended before writing its plan leaves no directory: `remove_dir` takes only
-        // an empty one.
+        // an empty one. The lock goes first: Windows can't delete an open file.
+        drop(going);
+        let _ = std::fs::remove_file(logs.join("run.lock"));
         let _ = std::fs::remove_dir(&logs);
     }
+    // Failing to prune changes no task's outcome, nor how zox exits. Another run's prune may
+    // have got there first.
+    for dir in stale(&parent, &o.cache.join("wheels"), KEEP_RUNS) {
+        if let Err(e) = uv::remove_dir(&dir).await
+            && dir.exists()
+        {
+            eprintln!("zox: warning: {e:#}");
+        }
+    }
     report
+}
+
+/// Marks the run in `dir` as going until the returned file is dropped: its `run.lock`, held
+/// exclusively, which a later run's prune leaves alone.
+fn running(dir: &Path) -> anyhow::Result<std::fs::File> {
+    let path = dir.join("run.lock");
+    let file = std::fs::File::create(&path)
+        .with_context(|| format!("cannot create {}", path.display()))?;
+    file.lock()
+        .with_context(|| format!("cannot lock {}", path.display()))?;
+    Ok(file)
+}
+
+/// How many runs' logs `.zox/logs` keeps, counting the run that just ended.
+const KEEP_RUNS: usize = 10;
+
+/// The directories in `logs` of every run but the newest `keep`, and every wheel directory in
+/// `wheels` that isn't one of those runs': a run killed before it cleaned up leaves one. Names
+/// that aren't run IDs are left alone, and so are a run still going (`running`) and its wheels.
+fn stale(logs: &Path, wheels: &Path, keep: usize) -> Vec<PathBuf> {
+    let runs = |dir: &Path| -> Vec<(Vec<u64>, PathBuf)> {
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return vec![];
+        };
+        read.flatten()
+            .filter_map(|e| {
+                let name = e.file_name();
+                let id = name.to_str()?.split('-').map(|n| n.parse().ok());
+                Some((id.collect::<Option<Vec<u64>>>()?, e.path()))
+            })
+            .collect()
+    };
+    let mut old = runs(logs);
+    old.sort();
+    let mut kept: Vec<Vec<u64>> = old
+        .split_off(old.len().saturating_sub(keep))
+        .into_iter()
+        .map(|r| r.0)
+        .collect();
+    let going = |dir: &Path| {
+        std::fs::File::open(dir.join("run.lock"))
+            .is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+    };
+    let (still, old): (Vec<_>, Vec<_>) = old.into_iter().partition(|r| going(&r.1));
+    kept.extend(still.into_iter().map(|r| r.0));
+    let orphans = runs(wheels).into_iter().filter(|w| !kept.contains(&w.0));
+    old.into_iter().chain(orphans).map(|r| r.1).collect()
 }
 
 /// Claims `<logs>/<base>` as this run's directory, or `<base>-2`, `<base>-3`, … when another run
@@ -847,9 +906,9 @@ async fn execute(
             term::restore();
         }
     }
-    // Every consumer of this run's wheels has installed them by now.
-    // ponytail: a run killed before this line leaves its wheel dir; sweep old ones if they pile up.
-    // Failing to clean up changes no task's outcome, nor how zox exits.
+    // Every consumer of this run's wheels has installed them by now. A run killed before this
+    // line leaves its wheel dir to a later run's prune. Failing to clean up changes no task's
+    // outcome, nor how zox exits.
     if shared.wheels.exists()
         && let Err(e) = uv::remove_dir(&shared.wheels).await
     {
@@ -861,6 +920,20 @@ async fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_still_going_keeps_its_logs_and_wheels() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (logs, wheels) = (dir.path().join("logs"), dir.path().join("wheels"));
+        for id in ["1-1", "2-1", "3-1"] {
+            std::fs::create_dir_all(logs.join(id)).unwrap();
+            std::fs::create_dir_all(wheels.join(id)).unwrap();
+        }
+        let _going = running(&logs.join("1-1")).unwrap();
+        let mut gone = stale(&logs, &wheels, 1);
+        gone.sort();
+        assert_eq!(gone, [logs.join("2-1"), wheels.join("2-1")]);
+    }
 
     #[test]
     fn a_taken_run_id_gets_a_counter() {

@@ -398,3 +398,79 @@ fn graph_json_starts_with_its_version() {
     let out = stdout(&zox(dir.path(), &["graph", "--format", "json"]));
     assert!(out.starts_with("{\n  \"version\": 2,\n"), "{out}");
 }
+
+const COMPLETED: &str = r#"
+[tasks.test]
+matrix = { python = ["3.12", "3.13"] }
+options.workers = { type = "int", default = 4, help = "pytest-xdist workers" }
+options.slow = { type = "flag" }
+commands = [["pytest"]]
+
+[tasks.docs]
+options.device = { choices = ["cpu", "cu126"], default = "cpu" }
+commands = [["sphinx-build"]]
+"#;
+
+/// What zox offers for the last of `words`, typed after `zox`, sent with the index of the current
+/// word as the bash and zsh scripts send them.
+fn completions(cwd: &Path, words: &[&str]) -> Vec<String> {
+    let o = Command::new(env!("CARGO_BIN_EXE_zox"))
+        .args(["--", "zox"])
+        .args(words)
+        .env("ZOX_COMPLETE", "bash")
+        .env("_CLAP_COMPLETE_INDEX", words.len().to_string())
+        .env("_CLAP_IFS", "\n")
+        .current_dir(cwd)
+        .output()
+        .unwrap();
+    stdout(&o).lines().map(String::from).collect()
+}
+
+#[test]
+fn tab_completes_families_options_and_matrix_values() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("zox.toml"), COMPLETED).unwrap();
+    let offered = |words: &[&str]| completions(dir.path(), words);
+    assert_eq!(offered(&["te"]), ["test"]);
+    assert_eq!(offered(&["run", "d"]), ["docs"]);
+    assert_eq!(offered(&["run", "test", "--w"]), ["--workers"]);
+    // After a target, zox's own flags would be an error.
+    assert_eq!(
+        offered(&["run", "test", "--"]),
+        ["--workers", "--slow", "--no-slow", "--help"]
+    );
+    // After `--`, the words are the tasks' arguments.
+    assert_eq!(offered(&["run", "test", "--", "te"]), [""; 0]);
+    assert_eq!(offered(&["run", "test", "--no"]), ["--no-slow"]);
+    // A task ID as zsh and fish send it, and as bash does, split at the `=`.
+    assert_eq!(offered(&["run", "test[python=3.12]", "--s"]), ["--slow"]);
+    assert_eq!(
+        offered(&["run", "test[python", "=", "3.12]", "--s"]),
+        ["--slow"]
+    );
+    assert_eq!(offered(&["run", "test", "docs", "--d"]), ["--device"]);
+    assert_eq!(offered(&["run", "docs", "--device", "cu"]), ["cu126"]);
+    assert_eq!(
+        offered(&["graph", "-m", "py"]),
+        ["python=3.12", "python=3.13"]
+    );
+    assert_eq!(offered(&["run", "-m", "python=3.13"]), ["python=3.13"]);
+    // bash's words for `-m python=3.1` and `-m python=`, split at the `=`.
+    assert_eq!(offered(&["-m", "python", "=", "3.1"]), ["3.12", "3.13"]);
+    assert_eq!(offered(&["-m", "python", ""]), ["3.12", "3.13"]);
+    let all = offered(&[""]);
+    assert!(
+        all.contains(&"test".into()) && all.contains(&"run".into()),
+        "{all:?}"
+    );
+    // fish sends no index: the current word is the last, and each option comes with its help.
+    let fish = Command::new(env!("CARGO_BIN_EXE_zox"))
+        .args(["--", "zox", "run", "test", "--w"])
+        .env("ZOX_COMPLETE", "fish")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&fish), "--workers\tpytest-xdist workers\n");
+    // Outside a project there is nothing to offer, and no error.
+    assert_eq!(completions(&std::env::temp_dir(), &["run", "te"]), [""; 0]);
+}

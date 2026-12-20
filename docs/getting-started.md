@@ -17,7 +17,40 @@ To try zox without installing it, put `uvx` in front of each `zox` command on th
 zox comes ready to run on Linux (x86-64 and ARM64, with glibc 2.17 or later, or musl, as on
 Alpine), macOS (Intel and Apple silicon) and Windows (x64 and ARM64). Anywhere else, such as on
 a 32-bit system, uv has to build zox from source, which needs [Rust](https://rustup.rs/): with it,
-`uv tool install zox` and `cargo install zox` both work.
+`uv tool install zox` and `cargo install --locked zox` both work.
+
+### Turn on tab completion
+
+With zox installed, your shell can complete the names of your tasks, their options and the
+values of `-m`. Add the line for your shell to its startup file, then open a new shell:
+
+=== "bash"
+
+    ```sh
+    echo 'source <(ZOX_COMPLETE=bash zox)' >> ~/.bashrc
+    ```
+
+=== "zsh"
+
+    zsh's completion system has to be on first. If your `~/.zshrc` doesn't run `compinit`
+    already, as a fresh one on macOS doesn't, add the first line too:
+
+    ```sh
+    echo 'autoload -Uz compinit && compinit' >> ~/.zshrc
+    echo 'source <(ZOX_COMPLETE=zsh zox)' >> ~/.zshrc
+    ```
+
+=== "fish"
+
+    ```fish
+    echo 'ZOX_COMPLETE=fish zox | source' >> ~/.config/fish/completions/zox.fish
+    ```
+
+=== "PowerShell"
+
+    ```powershell
+    Add-Content $PROFILE '$env:ZOX_COMPLETE = "powershell"; zox | Out-String | Invoke-Expression; Remove-Item Env:\ZOX_COMPLETE'
+    ```
 
 ## Set up a project
 

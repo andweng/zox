@@ -273,8 +273,8 @@ pub type Prompt<'a> =
     &'a mut dyn FnMut(&str, &OptDecl, Option<&OptionValue>) -> anyhow::Result<String>;
 
 /// Each option's value: a flag, else a saved answer (unless `ask`, where it is the prompt's
-/// default), else the option's own default; with `asking`, the rest are left for `ask_all`, and an
-/// option they include needs no value yet. Its notes and reused answers print before the
+/// default), else the option's own default; with `interactive`, the rest are left for `ask_all`,
+/// and an option they include needs no value yet. Its notes and reused answers print before the
 /// questions.
 #[allow(clippy::too_many_arguments)]
 pub fn answers(
@@ -285,7 +285,7 @@ pub fn answers(
     root: &Path,
     host: &Host,
     seen: &mut InputProvenance,
-    asking: bool,
+    interactive: bool,
 ) -> anyhow::Result<Answers> {
     let (mut given, mut from_saved, mut notes) = (flags.clone(), vec![], vec![]);
     for (name, d) in decls {
@@ -304,7 +304,7 @@ pub fn answers(
             Err(e) => notes.push(format!("ignoring the saved answer {name} = {v:?}: {e}")),
         }
     }
-    let mut values = match asking {
+    let mut values = match interactive {
         true => options::resolve_known(decls, &given, root, host, seen)?,
         false => options::resolve(decls, &given, root, host, seen)?,
     };
@@ -313,7 +313,7 @@ pub fn answers(
     }
     // Under `ask`, a saved answer is only what Enter keeps.
     let reused = if ask { vec![] } else { from_saved };
-    let to_ask = match asking {
+    let to_ask = match interactive {
         true => decls
             .keys()
             .filter(|n| !flags.contains_key(*n) && !reused.contains(n))

@@ -1401,6 +1401,13 @@ fn host_task_with_python_prerequisite_needs_uv() {
     assert_eq!(o.status.code(), Some(2));
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains("uv not found"), "{err}");
+    // The run stopped before its plan: it leaves no run directory behind.
+    let logs = dir.path().join(".zox/logs");
+    assert!(
+        !logs.exists() || dirs_in(&logs).is_empty(),
+        "{:?}",
+        dirs_in(&logs)
+    );
 }
 
 #[test]
@@ -1428,4 +1435,65 @@ fn report_and_plan_carry_their_versions() {
     let plan: Value =
         serde_json::from_str(&std::fs::read_to_string(run.join("plan.json")).unwrap()).unwrap();
     assert_eq!(plan["version"], 2, "{plan:#}");
+}
+
+/// The names of the directories in `dir`, sorted.
+fn dirs_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_run_keeps_the_last_ten_runs_and_their_wheels() {
+    let dir = common::lone(HOST);
+    assert_eq!(code(&without_uv(dir.path(), &["run", "v"])), Some(0));
+    let logs = dir.path().join(".zox/logs");
+    let first = dirs_in(&logs);
+    // Twelve older runs, a directory that isn't a run's, and the wheels of a run killed before
+    // it cleaned up: one among the runs pruned, one among those kept.
+    for n in 1..=12 {
+        std::fs::create_dir(logs.join(format!("1-{n}"))).unwrap();
+    }
+    std::fs::create_dir(logs.join("notes")).unwrap();
+    let wheels = cache_entry(dir.path()).join("wheels");
+    for id in ["1-2", "1-12"] {
+        std::fs::create_dir_all(wheels.join(id).join("demo")).unwrap();
+    }
+    assert_eq!(code(&without_uv(dir.path(), &["run", "v"])), Some(0));
+    let kept = dirs_in(&logs);
+    assert_eq!(kept.len(), 11, "{kept:?}");
+    for gone in ["1-1", "1-2", "1-3", "1-4"] {
+        assert!(!kept.contains(&gone.to_string()), "{kept:?}");
+    }
+    assert!(
+        kept.contains(&first[0]) && kept.contains(&"notes".into()),
+        "{kept:?}"
+    );
+    assert_eq!(dirs_in(&wheels), ["1-12"]);
+}
+
+#[test]
+fn commands_read_no_input_even_when_zox_has_some() {
+    use std::io::Write;
+    let dir = project(
+        "[tool.zox.tasks.t]\n\
+         commands = [[\"python\", \"-c\", \"import sys; print('read=%r' % sys.stdin.read())\"]]\n",
+    );
+    let mut child = command(env!("CARGO_BIN_EXE_zox"))
+        .args(["run", "t"])
+        .current_dir(dir.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"typed\n").unwrap();
+    let o = child.wait_with_output().unwrap();
+    assert_eq!(code(&o), Some(0));
+    let r = report(dir.path());
+    assert!(log(&r, "t").contains("read=''"), "{}", log(&r, "t"));
 }
