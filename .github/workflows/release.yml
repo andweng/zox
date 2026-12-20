@@ -1,7 +1,7 @@
 # Builds the wheels and the sdist. A pushed v* tag also runs ci.yml on the tagged commit, then,
 # once it passes, publishes them to PyPI and the crate to crates.io, each by trusted publishing
-# from its own environment (pypi, crates-io), then creates the GitHub release; run by hand, it
-# only builds.
+# from its own environment (pypi, crates-io), then creates the GitHub release and deploys the
+# docs with docs.yml; run by hand, it only builds.
 name: release
 
 on:
@@ -57,6 +57,11 @@ jobs:
       - name: Run the Windows build
         if: matrix.target == 'x86_64-pc-windows-msvc'
         run: ./target/x86_64-pc-windows-msvc/release/zox.exe --version
+      - name: Install and run the musl wheel on Alpine
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: >-
+          docker run --rm -v "$PWD/dist:/dist:ro" python:3.13-alpine
+          sh -c 'pip install -q --root-user-action=ignore --no-index --find-links /dist zox && zox --version'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheels-${{ matrix.target }}
@@ -137,3 +142,11 @@ jobs:
         run: >-
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY"
           --title "zox ${GITHUB_REF_NAME#v}" --notes "What's new: https://zox.sh/changelog/"
+
+  docs:
+    needs: github-release
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: $/.github/workflows/docs.yml

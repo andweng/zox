@@ -5,16 +5,17 @@ environment variables zox reads and sets, and its exit codes.
 
 ## The .zox directory
 
-zox keeps each run's logs, the lock files that let runs share a project, and the answers
-`zox dev` last built with, in `.zox/` at the project root. The first run creates it with a
-`.gitignore` of `*`, so git ignores the whole directory; if you replace that `.gitignore` with
+zox keeps the logs of the last 10 runs, the lock files that let runs share a project, and the
+answers `zox dev` last built with, in `.zox/` at the project root. The first run creates it with
+a `.gitignore` of `*`, so git ignores the whole directory; if you replace that `.gitignore` with
 your own, zox leaves it alone. You can delete `.zox/` whenever no run is in progress: the next run
 recreates what it needs, and the next `zox dev` asks its questions again.
 
 ```text
 .zox/
 ├── .gitignore
-├── logs/<run_id>/            one directory per run
+├── logs/<run_id>/            one directory per run; each run removes all but the last 10
+│   ├── run.lock              held while the run is going, so no other run removes it
 │   ├── plan.json
 │   ├── report.json
 │   └── <slug>.log            one log per task and per build
@@ -54,7 +55,7 @@ directory:
 ├── envs/<slug>/              one virtual environment per task
 ├── manifests/<env_id>.json   what each environment was built from
 ├── tmp/<slug>/               each task's ZOX_TMPDIR, kept between runs
-├── wheels/<run_id>/<slug>/   built wheels, removed when the run ends
+├── wheels/<run_id>/<slug>/   built wheels, removed when the run ends, or with the run's logs if it was killed
 ├── project                   the project's path, rewritten by every run
 └── in-use.lock               held while a run uses the entry
 ```
