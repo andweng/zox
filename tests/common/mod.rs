@@ -63,6 +63,7 @@ pub fn entry_in(cache: &Path) -> std::path::PathBuf {
     entries.into_iter().next().unwrap()
 }
 
+#[allow(dead_code)] // Not every test binary uses it.
 pub const PYPROJECT: &str = r#"[project]
 name = "demo"
 version = "1.0"
@@ -74,6 +75,7 @@ build-backend = "hatchling.build"
 "#;
 
 /// A `src/`-layout project named `demo` with `tasks` appended as TOML.
+#[allow(dead_code)]
 pub fn project(tasks: &str) -> TempDir {
     let dir = TempDir::new().unwrap();
     std::fs::create_dir_all(dir.path().join("src/demo")).unwrap();

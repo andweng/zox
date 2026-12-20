@@ -2,6 +2,15 @@
 
 This page lists the changes in each release of zox, newest first.
 
+## Unreleased
+
+- `zox init` writes tasks for the tools already in your dependency groups: `lint` for ruff,
+  `type` for mypy, pyright or ty, and `test` for pytest on every Python `requires-python`
+  allows, each with the groups `uv run` would install. It asks nothing and leaves the rest of
+  pyproject.toml as it was; `zox init --zox-toml` writes a zox.toml instead. In a project with
+  no zox config, zox's error now points at it.
+- A task family named `init` now runs only as `zox run init`, as `list` and `graph` do.
+
 ## 0.3.2 (2026-12-19)
 
 - `.zox/logs` keeps the last 10 runs: each run removes the logs of older runs that have ended,

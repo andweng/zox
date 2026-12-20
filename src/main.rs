@@ -130,6 +130,12 @@ fn run(cli: Cli, posargs: Vec<String>) -> anyhow::Result<ExitCode> {
                 CacheCmd::Clean { projects } => return cache_clean(&base, &projects),
             }
         }
+        Some(Cmd::Init(args)) => {
+            if !posargs.is_empty() {
+                anyhow::bail!("zox init takes no arguments after `--`");
+            }
+            return zox::scaffold::init(&std::env::current_dir()?, args.zox_toml);
+        }
         Some(Cmd::Dev(args)) => return zox::dev::main(&args, &posargs),
         Some(Cmd::Run(args)) => return run_tasks(&args, posargs),
         None => return run_tasks(&cli.run, posargs),

@@ -22,6 +22,8 @@ pub struct Cli {
 pub enum Cmd {
     /// Run the selected tasks (the default command).
     Run(RunArgs),
+    /// Write tasks for the tools in the project's dependency groups.
+    Init(InitArgs),
     /// List every task in declaration order.
     List,
     /// Print the exact plan `run` would execute.
@@ -34,6 +36,13 @@ pub enum Cmd {
         #[command(subcommand)]
         cmd: CacheCmd,
     },
+}
+
+#[derive(Args)]
+pub struct InitArgs {
+    /// Write zox.toml beside pyproject.toml instead of a [tool.zox] table.
+    #[arg(long)]
+    pub zox_toml: bool,
 }
 
 #[derive(Subcommand)]
