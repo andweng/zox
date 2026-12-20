@@ -41,8 +41,9 @@ before any task runs, and `zox graph` shows exactly what a run will do.
 uv tool install zox
 ```
 
-To try zox on for size without installing it, run `uvx zox`. zox runs on Linux, macOS and
-Windows, and needs [uv](https://docs.astral.sh/uv/) 0.8.0 or later.
+To try zox on for size without installing it, run `uvx zox@latest init` in a uv project: it
+writes tasks for the tools in your dependency groups. zox runs on Linux, macOS and Windows, and
+needs [uv](https://docs.astral.sh/uv/) 0.8.0 or later.
 
 ## Documentation
 

@@ -11,19 +11,8 @@ use tempfile::TempDir;
 #[allow(dead_code)] // Only the Unix tests fake uv.
 const UV_PYTHONS: &str = include_str!("fixtures/uv-pythons.json");
 
-const SAMPLE: &str = r#"[project]
-name = "demo"
-version = "1.0"
-requires-python = ">=3.12"
-
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
-[dependency-groups]
-lint = ["ruff"]
-dev = [{include-group = "lint"}, "mypy", "pytest"]
-"#;
+/// The how-to's sample project.
+const SAMPLE: &str = include_str!("../docs/examples/other/init/pyproject.toml");
 
 /// What `zox init` adds to SAMPLE's pyproject.toml.
 #[allow(dead_code)]
@@ -638,4 +627,38 @@ fn add_refuses_an_inline_tasks_table() {
     assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
     assert!(stderr(&o).contains("by hand"), "{}", stderr(&o));
     assert_eq!(read(dir.path(), "pyproject.toml"), text);
+}
+
+/// The how-to's sample project: what `zox init` prints for it and writes, in both forms.
+#[cfg(unix)]
+#[test]
+fn init_writes_the_how_to_example() {
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs");
+    let doc =
+        |f: &str| std::fs::read_to_string(docs.join(f)).unwrap_or_else(|e| panic!("docs/{f}: {e}"));
+    let bin = TempDir::new().unwrap();
+    let uv = fake_uv(bin.path(), UV_PYTHONS);
+    let run = |args: &[&str]| {
+        let dir = sample();
+        let o = zox(dir.path(), args, Some(&uv));
+        assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
+        (dir, stdout(&o))
+    };
+    let (dir, out) = run(&["init"]);
+    assert_eq!(
+        out,
+        doc("snippets/output/init.txt"),
+        "update docs/snippets/output/init.txt"
+    );
+    assert_eq!(
+        read(dir.path(), "pyproject.toml"),
+        format!("{SAMPLE}\n{}", doc("examples/pyproject/init.toml")),
+        "update docs/examples/init.toml, then bless the pyproject form"
+    );
+    let (dir, _) = run(&["init", "--zox-toml"]);
+    assert_eq!(
+        read(dir.path(), "zox.toml"),
+        doc("examples/init.toml"),
+        "update docs/examples/init.toml"
+    );
 }
