@@ -1,4 +1,4 @@
-# Add zox to a project you already have
+# Add zox to an existing project
 
 If your uv project keeps its tools in a dependency group (`uv add --dev ruff pytest` puts them
 there) and you run them by hand, with `uv run pytest` or the same line in a Makefile, `zox init`
