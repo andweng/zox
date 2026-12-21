@@ -7,7 +7,7 @@ use crate::ir::{
     InputProvenance, OptionValue, PackageMode, ResolutionStrategy, Runtime, SourceKind, TaskGraph,
     TaskSpec, short_hash,
 };
-use crate::options::{OptDecl, decls};
+use crate::options::{Kind, OptDecl, decls, literal};
 use crate::template::{Mode, Template, Vars, escape};
 use anyhow::{Context, bail};
 use indexmap::IndexMap;
@@ -270,6 +270,34 @@ pub struct Cell {
     pub params: BTreeMap<String, String>,
 }
 
+/// A named set of tasks: `[tasks.NAME]` with only `tasks`. It runs its entries as if typed.
+pub struct Set {
+    pub entries: Vec<Entry>,
+    header: String,
+}
+
+/// One entry of a set: a family, whole task ID or set, with the options it pins.
+pub struct Entry {
+    pub name: String,
+    /// As the command line spells them: `"true"`/`"false"` for a flag, a decimal for `int`.
+    pub options: BTreeMap<String, String>,
+    gate: Gate,
+}
+
+impl Entry {
+    /// Whether the entry's `when`/`unless` keep it on this host.
+    pub fn applies(&self, host: &Host, seen: &mut InputProvenance) -> bool {
+        let none = BTreeMap::new();
+        self.gate.keeps(&mut Facts {
+            host,
+            seen,
+            matrix: &none,
+            options: &none,
+            posargs: false,
+        })
+    }
+}
+
 /// A family as written, with its options and conditions parsed.
 struct Family {
     raw: RawTask,
@@ -314,6 +342,9 @@ pub struct Project {
     env: BTreeMap<String, Item>,
     families: IndexMap<String, Family>,
     cells: IndexMap<String, Cell>,
+    sets: IndexMap<String, Set>,
+    /// Every `[tasks]` key, families and sets, in declaration order.
+    names: Vec<String>,
     dev: Dev,
 }
 
@@ -408,6 +439,58 @@ fn env_items(
         .collect()
 }
 
+/// Parses a set's table, less the check of its names and options, which needs every task.
+/// Returns each entry's `options` table as written.
+fn set(name: &str, t: &toml::Table, header: String) -> anyhow::Result<(Set, Vec<toml::Table>)> {
+    check_name("set", name)?;
+    if name == WHEEL {
+        bail!("the name {WHEEL:?} is reserved for wheel build nodes");
+    }
+    if let Some(k) = t.keys().find(|k| *k != "tasks") {
+        bail!("a set takes only tasks, not {k}");
+    }
+    let Some(list) = t["tasks"].as_array() else {
+        bail!("tasks must be a list");
+    };
+    if list.is_empty() {
+        bail!("tasks can't be empty");
+    }
+    // An entry may test only `env.*` and `host.*`: a set has no matrix or options of its own.
+    let bare = Scope {
+        options: None,
+        matrix: None,
+        posargs: false,
+    };
+    let mut entries = Vec::new();
+    let mut pinned = Vec::new();
+    for v in list {
+        let shape = "a set entry must be a string or { task = ..., options, when, unless }";
+        let mut t = match v {
+            toml::Value::String(s) => toml::Table::from_iter([(TASK.into(), s.as_str().into())]),
+            toml::Value::Table(t) => t.clone(),
+            _ => bail!(shape),
+        };
+        let gate = Gate::take(&mut t, &bare).context("in tasks")?;
+        if let Some(k) = t.keys().find(|k| *k != TASK && *k != "options") {
+            bail!("unknown field {k:?}; expected task, options, when, or unless");
+        }
+        let (Some(name), options) = (t.get(TASK).and_then(|v| v.as_str()), t.get("options")) else {
+            bail!(shape);
+        };
+        let Some(options) = options.map_or(Some(toml::Table::new()), |o| o.as_table().cloned())
+        else {
+            bail!("the options of {name} must be a table");
+        };
+        entries.push(Entry {
+            name: name.into(),
+            options: BTreeMap::new(),
+            gate,
+        });
+        pinned.push(options);
+    }
+    Ok((Set { entries, header }, pinned))
+}
+
 /// A bare list is an argv; a table is a `RawCommand` with `when`/`unless`.
 fn command(v: &toml::Value, s: &Scope) -> anyhow::Result<Command> {
     match v {
@@ -470,10 +553,23 @@ pub fn parse(root: &Path) -> anyhow::Result<Project> {
         env: env_items(&zox.env, &bare).with_context(|| format!("in {label}[{prefix}env]"))?,
         families: IndexMap::new(),
         cells: IndexMap::new(),
+        sets: IndexMap::new(),
+        names: Vec::new(),
         dev,
     };
+    let mut pinned = Vec::new();
     for (name, value) in zox.tasks {
         let header = format!("{label}[{prefix}tasks.{name}]");
+        p.names.push(name.clone());
+        if let Some(t) = value.as_table()
+            && t.contains_key("tasks")
+        {
+            let (s, opts) =
+                set(&name, t, header.clone()).with_context(|| format!("in {header}"))?;
+            p.sets.insert(name.clone(), s);
+            pinned.push((name, opts));
+            continue;
+        }
         let raw: RawTask = value
             .clone()
             .try_into()
@@ -504,7 +600,8 @@ pub fn parse(root: &Path) -> anyhow::Result<Project> {
         }
         p.families.insert(family, fam);
     }
-    // Every family and cell is indexed first, so a dependency may name a later family.
+    // Every family, cell and set is indexed first, so a set or dependency may name a later one.
+    p.check_sets(pinned)?;
     for cell in p.cells.values() {
         let fam = &p.families[&cell.family];
         p.check_cell(cell, fam)
@@ -759,6 +856,172 @@ impl Project {
         fam.default.as_ref().is_some_and(|g| g.keeps(&mut f))
     }
 
+    pub fn set(&self, name: &str) -> Option<&Set> {
+        self.sets.get(name)
+    }
+
+    /// Every `[tasks]` key, families and sets, in declaration order.
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+
+    /// The family a family name or task ID names.
+    fn family_of(&self, name: &str) -> Option<&str> {
+        match self.cells.get(name) {
+            Some(c) => Some(&c.family),
+            None => self.families.get_key_value(name).map(|(k, _)| k.as_str()),
+        }
+    }
+
+    /// The families a set's entries reach at any depth, whatever their conditions, each once,
+    /// in the order first reached.
+    pub fn members(&self, set: &str) -> Vec<&str> {
+        fn walk<'a>(p: &'a Project, set: &str, sets: &mut Vec<&'a str>, out: &mut Vec<&'a str>) {
+            for e in &p.sets[set].entries {
+                if p.sets.contains_key(&e.name) {
+                    if !sets.contains(&e.name.as_str()) {
+                        sets.push(&e.name);
+                        walk(p, &e.name, sets, out);
+                    }
+                } else if let Some(f) = p.family_of(&e.name)
+                    && !out.contains(&f)
+                {
+                    out.push(f);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(self, set, &mut vec![], &mut out);
+        out
+    }
+
+    /// The declaration the members of `set` share for option `name`; `None` when no member
+    /// declares it, an error when two declare it with a different type or choices.
+    pub fn set_option(&self, set: &str, name: &str) -> anyhow::Result<Option<&OptDecl>> {
+        let mut found: Option<(&str, &OptDecl)> = None;
+        for f in self.members(set) {
+            let Some(d) = self.families[f].options.get(name) else {
+                continue;
+            };
+            match found {
+                None => found = Some((f, d)),
+                Some((a, first)) if first.kind != d.kind => bail!(
+                    "--{name} means different things to {a} and {f}; give it to one of them, \
+                     as `zox run {a} --{name}`"
+                ),
+                Some(_) => {}
+            }
+        }
+        Ok(found.map(|(_, d)| d))
+    }
+
+    /// The declaration of option `name` for a target: a family, task ID or set.
+    fn target_option(&self, target: &str, name: &str) -> anyhow::Result<Option<&OptDecl>> {
+        match self.family_of(target) {
+            Some(f) => Ok(self.families[f].options.get(name)),
+            None => self.set_option(target, name),
+        }
+    }
+
+    /// An entry as typed on the command line: `lint --no-fix --level=b`.
+    pub fn typed(&self, e: &Entry) -> String {
+        let mut out = e.name.clone();
+        for (k, v) in &e.options {
+            let flag = self
+                .target_option(&e.name, k)
+                .is_ok_and(|d| d.is_some_and(|d| d.kind == Kind::Flag));
+            match (flag, v.as_str()) {
+                (true, "true") => out += &format!(" --{k}"),
+                (true, _) => out += &format!(" --no-{k}"),
+                _ => out += &format!(" --{k}={v}"),
+            }
+        }
+        out
+    }
+
+    /// Checks every set once every task is known: its entries name something, it doesn't
+    /// include itself, and the options it pins are declared and well typed. `pinned` holds each
+    /// set's entries' `options` as written; they are stored normalized.
+    fn check_sets(&mut self, pinned: Vec<(String, Vec<toml::Table>)>) -> anyhow::Result<()> {
+        for (name, s) in &self.sets {
+            let unknown = s
+                .entries
+                .iter()
+                .map(|e| &e.name)
+                .find(|n| !self.sets.contains_key(*n) && self.family_of(n).is_none());
+            if let Some(n) = unknown {
+                let hint = if n.contains('[') {
+                    " (it may be excluded from its matrix)"
+                } else {
+                    ""
+                };
+                bail!(
+                    "in {}: set {name} lists {n:?}, which is not a task ID, family or set{hint}",
+                    s.header
+                );
+            }
+        }
+        for (name, s) in &self.sets {
+            if let Some(path) = self.cycle(name) {
+                bail!("in {}: set {name} includes itself: {path}", s.header);
+            }
+        }
+        for (name, tables) in pinned {
+            let s = &self.sets[&name];
+            let mut fixed = Vec::new();
+            for (e, t) in s.entries.iter().zip(&tables) {
+                let mut m = BTreeMap::new();
+                for (k, v) in t {
+                    let target = &e.name;
+                    let d = self
+                        .target_option(target, k)
+                        .with_context(|| format!("in {}", s.header))?;
+                    let Some(d) = d else {
+                        let what = match self.sets.contains_key(target) {
+                            true => format!("no task in set {target} has option {k}"),
+                            false => format!("{target} has no option {k}"),
+                        };
+                        bail!("in {}: {what}", s.header);
+                    };
+                    let v = literal(&d.kind, v, "value")
+                        .with_context(|| format!("in {}: {target} option {k}", s.header))?;
+                    m.insert(k.clone(), v);
+                }
+                fixed.push(m);
+            }
+            let s = &mut self.sets[&name];
+            for (e, m) in s.entries.iter_mut().zip(fixed) {
+                e.options = m;
+            }
+        }
+        Ok(())
+    }
+
+    /// The path by which `set` includes itself, as `a → b → a`, if it does.
+    fn cycle(&self, set: &str) -> Option<String> {
+        fn walk<'a>(p: &'a Project, path: &mut Vec<&'a str>, seen: &mut Vec<&'a str>) -> bool {
+            let at = path[path.len() - 1];
+            for e in &p.sets[at].entries {
+                if e.name == path[0] {
+                    path.push(&e.name);
+                    return true;
+                }
+                if p.sets.contains_key(&e.name) && !seen.contains(&e.name.as_str()) {
+                    seen.push(&e.name);
+                    path.push(&e.name);
+                    if walk(p, path, seen) {
+                        return true;
+                    }
+                    path.pop();
+                }
+            }
+            false
+        }
+        let (start, _) = self.sets.get_key_value(set)?;
+        let mut path = vec![start.as_str()];
+        walk(self, &mut path, &mut vec![]).then(|| path.join(" → "))
+    }
+
     /// The options a family declares.
     pub fn options(&self, family: &str) -> &IndexMap<String, OptDecl> {
         &self.families[family].options
@@ -862,6 +1125,12 @@ impl Project {
     /// equal task ID (a single-cell family): fan-in stays correct if the family later grows
     /// matrix cells.
     fn dependency(&self, from: &str, name: String) -> anyhow::Result<DependencyRef> {
+        if self.sets.contains_key(&name) {
+            bail!(
+                "task {from} depends on {name:?}, which is a set; a prerequisite runs with its \
+                 default options, so list {name}'s tasks instead"
+            );
+        }
         if self.families.contains_key(&name) {
             return Ok(DependencyRef::Family(name));
         }
@@ -1067,6 +1336,7 @@ pub(crate) fn all(root: &Path, posargs: &[&str]) -> TaskGraph {
 mod tests {
     use super::*;
     use crate::ir::{DependencyRef, EnvMode, ResolutionStrategy};
+    use crate::options::Kind;
     use crate::select::{Filters, Request, Target, plan};
     use std::fs;
     use tempfile::TempDir;
@@ -1085,6 +1355,167 @@ mod tests {
     fn load_err(toml: &str) -> String {
         let dir = fixture(toml, false);
         format!("{:#}", parse(dir.path()).err().unwrap())
+    }
+
+    const SETS: &str = r#"
+    [tool.zox.tasks.lint]
+    options.fix = { type = "flag" }
+    options.level = { choices = ["a", "b"], default = "a" }
+    commands = [["ruff"]]
+
+    [tool.zox.tasks.test]
+    matrix = { python = ["3.12", "3.13"] }
+    options.cov = { type = "flag" }
+    options.workers = { type = "int", default = 1 }
+    commands = [["pytest"]]
+
+    [tool.zox.tasks.fix]
+    tasks = [{ task = "lint", options = { fix = true } }]
+
+    [tool.zox.tasks.check]
+    tasks = ["fix", "test[python=3.13]", "later"]
+
+    [tool.zox.tasks.later]
+    commands = [["x"]]
+
+    [tool.zox.tasks.docs]
+    tasks = [{ task = "later", unless = { host.os = "windows" } }]
+    "#;
+
+    #[test]
+    fn sets_parse_with_entries_in_order() {
+        let p = parse(fixture(SETS, false).path()).unwrap();
+        assert_eq!(p.names(), ["lint", "test", "fix", "check", "later", "docs"]);
+        let check: Vec<_> = p
+            .set("check")
+            .unwrap()
+            .entries
+            .iter()
+            .map(|e| &e.name)
+            .collect();
+        assert_eq!(check, ["fix", "test[python=3.13]", "later"]);
+        assert_eq!(p.set("fix").unwrap().entries[0].options["fix"], "true");
+        assert!(p.cells().all(|c| c.family != "check" && c.family != "fix"));
+        assert!(p.set("lint").is_none());
+        assert_eq!(p.members("check"), ["lint", "test", "later"]);
+    }
+
+    #[test]
+    fn set_option_finds_one_meaning() {
+        let p = parse(fixture(SETS, false).path()).unwrap();
+        assert_eq!(
+            p.set_option("check", "cov").unwrap().unwrap().kind,
+            Kind::Flag
+        );
+        assert!(p.set_option("check", "nope").unwrap().is_none());
+        let two = format!(
+            "{SETS}\n[tool.zox.tasks.bench]\noptions.cov = {{ default = \"x\" }}\n\
+            commands = [[\"b\"]]\n[tool.zox.tasks.both]\ntasks = [\"test\", \"bench\"]\n"
+        );
+        let p = parse(fixture(&two, false).path()).unwrap();
+        let e = format!("{:#}", p.set_option("both", "cov").unwrap_err());
+        assert!(
+            e.contains("--cov means different things to test and bench"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn entries_render_as_typed_and_test_the_host() {
+        let toml = format!(
+            "{SETS}\n[tool.zox.tasks.more]\ntasks = [\
+            {{ task = \"lint\", options = {{ fix = false, level = \"b\" }} }}, \
+            {{ task = \"test\", options = {{ workers = 8 }} }}, \"later\"]\n"
+        );
+        let p = parse(fixture(&toml, false).path()).unwrap();
+        let shown: Vec<_> = p
+            .set("more")
+            .unwrap()
+            .entries
+            .iter()
+            .map(|e| p.typed(e))
+            .collect();
+        assert_eq!(
+            shown,
+            ["lint --no-fix --level=b", "test --workers=8", "later"]
+        );
+        let docs = &p.set("docs").unwrap().entries[0];
+        let mut seen = InputProvenance::default();
+        let on = |os: &str| Host {
+            env: Default::default(),
+            os: os.into(),
+            arch: "x86_64".into(),
+        };
+        assert!(docs.applies(&on("linux"), &mut seen));
+        assert!(!docs.applies(&on("windows"), &mut seen));
+    }
+
+    #[test]
+    fn bad_sets_are_config_errors() {
+        let lint = "[tool.zox.tasks.lint]\noptions.fix = { type = \"flag\" }\ncommands = [[\"r\"]]\n\
+            [tool.zox.tasks.test]\nmatrix = { python = [\"3.12\"] }\ncommands = [[\"p\"]]\n";
+        for (set, needle) in [
+            ("[tool.zox.tasks.s]\ntasks = []", "tasks can't be empty"),
+            (
+                "[tool.zox.tasks.s]\ntasks = [\"lint\"]\ncommands = [[\"x\"]]",
+                "a set takes only tasks, not commands",
+            ),
+            (
+                "[tool.zox.tasks.s]\ntasks = [\"nope\"]",
+                "set s lists \"nope\", which is not a task ID, family or set",
+            ),
+            (
+                "[tool.zox.tasks.s]\ntasks = [\"test[python=3.9]\"]",
+                "may be excluded from its matrix",
+            ),
+            (
+                "[tool.zox.tasks.a]\ntasks = [\"b\"]\n[tool.zox.tasks.b]\ntasks = [\"a\"]",
+                "set a includes itself: a → b → a",
+            ),
+            (
+                "[tool.zox.tasks.s]\ntasks = [{ task = \"lint\", when = { opt.fix = true } }]",
+                "not allowed here",
+            ),
+            (
+                "[tool.zox.tasks.s]\ntasks = [{ task = \"lint\", options = { nope = true } }]",
+                "lint has no option nope",
+            ),
+            (
+                "[tool.zox.tasks.t]\ntasks = [\"lint\"]\n\
+                 [tool.zox.tasks.s]\ntasks = [{ task = \"t\", options = { nope = true } }]",
+                "no task in set t has option nope",
+            ),
+            (
+                "[tool.zox.tasks.s]\ntasks = [{ task = \"lint\", options = { fix = \"yes\" } }]",
+                "a flag's value must be true or false",
+            ),
+            (
+                "[tool.zox.tasks.s]\ntasks = [{ task = \"lint\", extra = 1 }]",
+                "unknown field \"extra\"; expected task, options, when, or unless",
+            ),
+            (
+                "[tool.zox.tasks.s]\ntasks = [3]",
+                "a set entry must be a string or { task = ..., options, when, unless }",
+            ),
+            (
+                "[tool.zox.tasks.s]\ntasks = [{ options = { fix = true } }]",
+                "a set entry must be a string or { task = ..., options, when, unless }",
+            ),
+            (
+                "[tool.zox.tasks.\"a=b\"]\ntasks = [\"lint\"]",
+                "set \"a=b\" must be non-empty",
+            ),
+            ("[tool.zox.tasks.zox-wheel]\ntasks = [\"lint\"]", "reserved"),
+            (
+                "[tool.zox.tasks.s]\ntasks = [\"lint\"]\n[tool.zox.tasks.r]\ndepends_on = [\"s\"]\n\
+              commands = [[\"x\"]]",
+                "task r depends on \"s\", which is a set; a prerequisite runs with its default \
+              options, so list s's tasks instead",
+            ),
+        ] {
+            let e = load_err(&format!("{lint}{set}\n"));
+            assert!(e.contains(needle), "{set}\n=> {e}");
+        }
     }
 
     fn request(targets: Vec<String>, posargs: &[&str]) -> Request {

@@ -120,7 +120,7 @@ fn decl(name: &str, v: &toml::Value) -> anyhow::Result<OptDecl> {
 
 fn source(kind: &Kind, v: &toml::Value) -> anyhow::Result<Source> {
     let toml::Value::Table(_) = v else {
-        return Ok(Source::Lit(literal(kind, v)?));
+        return Ok(Source::Lit(literal(kind, v, "default")?));
     };
     let raw: RawSource = v.clone().try_into()?;
     match (raw.env, raw.file, raw.dev) {
@@ -140,21 +140,22 @@ fn source(kind: &Kind, v: &toml::Value) -> anyhow::Result<Source> {
     }
 }
 
-fn literal(kind: &Kind, v: &toml::Value) -> anyhow::Result<String> {
+/// A literal value for an option of `kind`, normalized; `what` names it in errors.
+pub(crate) fn literal(kind: &Kind, v: &toml::Value, what: &str) -> anyhow::Result<String> {
     match (kind, v) {
         (Kind::Flag, toml::Value::Boolean(b)) => Ok(b.to_string()),
-        (Kind::Flag, _) => bail!("a flag's default must be true or false, not {v}"),
+        (Kind::Flag, _) => bail!("a flag's {what} must be true or false, not {v}"),
         (Kind::Int, toml::Value::Integer(n)) => Ok(n.to_string()),
-        (Kind::Int, _) => bail!("an int option's default must be an integer, not {v}"),
+        (Kind::Int, _) => bail!("an int option's {what} must be an integer, not {v}"),
         (Kind::Str | Kind::Choice(_), toml::Value::String(s)) if names_placeholder(s) => bail!(
-            "default {s:?} is not expanded: option values never are, so write the placeholder \
+            "{what} {s:?} is not expanded: option values never are, so write the placeholder \
              where the option is read, as \"{{root}}/{{opt.NAME}}\""
         ),
         (Kind::Choice(c), toml::Value::String(s)) if !c.contains(s) => {
-            bail!("default {s:?} is not one of {}", c.join(", "))
+            bail!("{what} {s:?} is not one of {}", c.join(", "))
         }
         (Kind::Str | Kind::Choice(_), toml::Value::String(s)) => Ok(s.clone()),
-        (Kind::Str | Kind::Choice(_), _) => bail!("default must be a string, not {v}"),
+        (Kind::Str | Kind::Choice(_), _) => bail!("{what} must be a string, not {v}"),
     }
 }
 
