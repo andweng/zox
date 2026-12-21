@@ -2,7 +2,7 @@
 
 This page lists the changes in each release of zox, newest first.
 
-## Unreleased
+## 0.4.0 (2026-12-21)
 
 - `zox init` writes tasks for the tools already in your dependency groups: `lint` for ruff, `type`
   for mypy, pyright or ty, and `test` for pytest on every Python `requires-python` allows; `type`
