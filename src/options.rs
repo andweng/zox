@@ -159,32 +159,33 @@ pub(crate) fn literal(kind: &Kind, v: &toml::Value, what: &str) -> anyhow::Resul
     }
 }
 
-/// Each option's value: from `cli` (declared names, flags as `"true"`/`"false"`), else the
-/// first default source that yields one. A bad value is an error, never a fall-through.
+/// Each option's value: from `given` (declared names, flags as `"true"`/`"false"`, each with
+/// its source: `cli`, or the set that pinned it), else the first default source that yields
+/// one. A bad value is an error, never a fall-through.
 pub fn resolve(
     decls: &IndexMap<String, OptDecl>,
-    cli: &BTreeMap<String, String>,
+    given: &BTreeMap<String, OptionValue>,
     root: &Path,
     host: &Host,
     seen: &mut InputProvenance,
 ) -> anyhow::Result<BTreeMap<String, OptionValue>> {
-    resolve_with(decls, cli, root, host, seen, false)
+    resolve_with(decls, given, root, host, seen, false)
 }
 
 /// As `resolve`, leaving out each option that no source gives a value, for `zox dev` to ask.
 pub fn resolve_known(
     decls: &IndexMap<String, OptDecl>,
-    cli: &BTreeMap<String, String>,
+    given: &BTreeMap<String, OptionValue>,
     root: &Path,
     host: &Host,
     seen: &mut InputProvenance,
 ) -> anyhow::Result<BTreeMap<String, OptionValue>> {
-    resolve_with(decls, cli, root, host, seen, true)
+    resolve_with(decls, given, root, host, seen, true)
 }
 
 fn resolve_with(
     decls: &IndexMap<String, OptDecl>,
-    cli: &BTreeMap<String, String>,
+    given: &BTreeMap<String, OptionValue>,
     root: &Path,
     host: &Host,
     seen: &mut InputProvenance,
@@ -192,7 +193,7 @@ fn resolve_with(
 ) -> anyhow::Result<BTreeMap<String, OptionValue>> {
     let mut out = BTreeMap::new();
     for (name, d) in decls {
-        let found = value(d, cli.get(name), root, host, seen)
+        let found = value(d, given.get(name), root, host, seen)
             .and_then(|v| match v {
                 None if !known_only => {
                     bail!("no value: every default source is unset, empty, or missing")
@@ -210,13 +211,16 @@ fn resolve_with(
 /// The option's value and its source, or `None` when no source gives one.
 fn value(
     d: &OptDecl,
-    cli: Option<&String>,
+    given: Option<&OptionValue>,
     root: &Path,
     host: &Host,
     seen: &mut InputProvenance,
 ) -> anyhow::Result<Option<(String, String)>> {
-    if let Some(v) = cli {
-        return Ok(Some((check(&d.kind, v, "cli")?, "cli".into())));
+    if let Some(v) = given {
+        return Ok(Some((
+            check(&d.kind, &v.value, &v.source)?,
+            v.source.clone(),
+        )));
     }
     for s in &d.default {
         let (raw, label) = match s {
@@ -404,7 +408,10 @@ mod tests {
     ) -> Resolved {
         let cli = cli
             .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .map(|(k, v)| {
+                let (value, source) = (v.to_string(), "cli".into());
+                (k.to_string(), OptionValue { value, source })
+            })
             .collect();
         let mut seen = InputProvenance::default();
         (resolve(d, &cli, root, &host(env), &mut seen), seen)

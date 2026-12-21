@@ -298,6 +298,14 @@ impl Entry {
     }
 }
 
+/// A family or task ID a set reaches on this host, with its option values, and the set whose
+/// entry named it.
+pub struct Leaf {
+    pub name: String,
+    pub options: BTreeMap<String, OptionValue>,
+    pub via: String,
+}
+
 /// A family as written, with its options and conditions parsed.
 struct Family {
     raw: RawTask,
@@ -913,6 +921,62 @@ impl Project {
             }
         }
         Ok(found.map(|(_, d)| d))
+    }
+
+    /// The options a target takes: a family's or task ID's family's, or for a set, those of
+    /// every member (the first declaration of a name); `None` for anything else.
+    pub fn target_options(&self, target: &str) -> Option<IndexMap<String, OptDecl>> {
+        if let Some(f) = self.family_of(target) {
+            return Some(self.families[f].options.clone());
+        }
+        self.sets.get(target)?;
+        let mut all = IndexMap::new();
+        for f in self.members(target) {
+            for (k, d) in &self.families[f].options {
+                all.entry(k.clone()).or_insert_with(|| d.clone());
+            }
+        }
+        Some(all)
+    }
+
+    /// The families and task IDs `set` runs on this host, each with its options: the ones its
+    /// entry pins, under the ones in `given` (the command line's, or an outer set's) that the
+    /// entry's target declares. Nearest the command line wins.
+    pub fn expand(
+        &self,
+        set: &str,
+        given: &BTreeMap<String, OptionValue>,
+        host: &Host,
+        seen: &mut InputProvenance,
+    ) -> Vec<Leaf> {
+        let mut out = Vec::new();
+        for e in &self.sets[set].entries {
+            if !e.applies(host, seen) {
+                continue;
+            }
+            let mut options: BTreeMap<_, _> = e
+                .options
+                .iter()
+                .map(|(k, v)| {
+                    let (value, source) = (v.clone(), format!("set:{set}"));
+                    (k.clone(), OptionValue { value, source })
+                })
+                .collect();
+            for (k, v) in given {
+                if self.target_option(&e.name, k).is_ok_and(|d| d.is_some()) {
+                    options.insert(k.clone(), v.clone());
+                }
+            }
+            match self.sets.contains_key(&e.name) {
+                true => out.extend(self.expand(&e.name, &options, host, seen)),
+                false => out.push(Leaf {
+                    name: e.name.clone(),
+                    options,
+                    via: set.into(),
+                }),
+            }
+        }
+        out
     }
 
     /// The declaration of option `name` for a target: a family, task ID or set.
@@ -2272,7 +2336,7 @@ mod tests {
         let toml = "[tasks.h]\nruntime = \"host\"\ncommands = [[\"true\"]]\n\
                     [tasks.py]\ncommands = [[\"python\"]]\n";
         let json = all(standalone(toml).path(), &[]).to_json().unwrap();
-        assert!(json.starts_with("{\n  \"version\": 2,"), "{json}");
+        assert!(json.starts_with("{\n  \"version\": 3,"), "{json}");
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         let tasks = &v["tasks"];
         assert_eq!(tasks["py"]["runtime"], "python");

@@ -67,13 +67,21 @@ fn root() -> anyhow::Result<PathBuf> {
 fn plan(root: &Path, s: &Selection, posargs: Vec<String>) -> anyhow::Result<Option<TaskGraph>> {
     let p = config::parse(root)?;
     let r = select::request(&s.targets, s.matrix.clone(), posargs, &p)?;
-    if let Some(family) = &r.help {
-        let lines = indented(p.options(family));
-        emit(&if lines.is_empty() {
-            format!("{family} takes no options\n")
-        } else {
-            format!("{family} options:\n{lines}")
-        })?;
+    if let Some(name) = &r.help {
+        // A set's help is each of its families' in turn.
+        let families = match p.set(name) {
+            Some(_) => p.members(name),
+            None => vec![name.as_str()],
+        };
+        let mut out = String::new();
+        for family in families {
+            let lines = indented(p.options(family));
+            out += &match lines.is_empty() {
+                true => format!("{family} takes no options\n"),
+                false => format!("{family} options:\n{lines}"),
+            };
+        }
+        emit(&out)?;
         return Ok(None);
     }
     let g = select::plan(&p, &r, &zox::cond::Host::current())?;

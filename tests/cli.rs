@@ -396,7 +396,7 @@ fn single_dash_after_a_target_points_at_double_dash() {
 fn graph_json_starts_with_its_version() {
     let dir = project(SPEC_EXAMPLE);
     let out = stdout(&zox(dir.path(), &["graph", "--format", "json"]));
-    assert!(out.starts_with("{\n  \"version\": 2,\n"), "{out}");
+    assert!(out.starts_with("{\n  \"version\": 3,\n"), "{out}");
 }
 
 const COMPLETED: &str = r#"
@@ -473,4 +473,33 @@ fn tab_completes_families_options_and_matrix_values() {
     assert_eq!(stdout(&fish), "--workers\tpytest-xdist workers\n");
     // Outside a project there is nothing to offer, and no error.
     assert_eq!(completions(&std::env::temp_dir(), &["run", "te"]), [""; 0]);
+}
+
+const SETS: &str = r#"
+[tool.zox.tasks.lint]
+options.fix = { type = "flag", help = "fix what it can" }
+commands = [["ruff"]]
+
+[tool.zox.tasks.test]
+commands = [["pytest"]]
+
+[tool.zox.tasks.check]
+tasks = ["lint", "test"]
+
+[tool.zox.tasks.fix]
+tasks = [{ task = "lint", options = { fix = true } }]
+
+[tool.zox.tasks.docs]
+tasks = [{ task = "test", when = { env.ZOX_SETS_DOCS = true } }]
+"#;
+
+#[test]
+fn help_after_a_set_lists_each_members_options() {
+    let dir = project(SETS);
+    let out = stdout(&zox(dir.path(), &["run", "check", "--help"]));
+    assert!(
+        out.starts_with("lint options:\n  --[no-]fix  fix what it can\n"),
+        "{out}"
+    );
+    assert!(out.ends_with("test takes no options\n"), "{out}");
 }
