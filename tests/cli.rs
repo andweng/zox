@@ -547,3 +547,12 @@ fn tab_completes_sets_and_their_options() {
         ["--fix", "--no-fix", "--help"]
     );
 }
+
+#[test]
+fn list_says_nothing_for_a_nested_set_with_nothing_on_this_host() {
+    let dir = project(&format!(
+        "{SETS}\n[tool.zox.tasks.wrap]\ntasks = [\"docs\"]\n"
+    ));
+    let out = stdout(&zox(dir.path(), &["list"]));
+    assert!(out.contains("wrap (set): nothing on this host\n"), "{out}");
+}

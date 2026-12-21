@@ -87,6 +87,12 @@ pub fn request(
                 help = Some(family.to_string());
                 continue;
             }
+            // After a set, a name its tasks declare differently has no one way to parse.
+            if set && let Some(o) = tok.strip_prefix("--") {
+                let name = o.split_once('=').map_or(o, |(n, _)| n);
+                p.set_option(&t.name, name)?;
+                p.set_option(&t.name, name.strip_prefix("no-").unwrap_or(name))?;
+            }
             let decls = p.target_options(&t.name).context("a known target")?;
             let Some((name, value)) = option_flag(tok, &mut it, &decls)? else {
                 let shown = tok.split_once('=').map_or(tok.as_str(), |(n, _)| n);
@@ -103,9 +109,6 @@ pub fn request(
                 };
                 bail!("{what} (see `zox run {family} --help`){hint}");
             };
-            if set {
-                p.set_option(&t.name, &name)?;
-            }
             t.options.insert(name, value);
         }
     }
@@ -304,8 +307,12 @@ pub fn plan(p: &Project, r: &Request, host: &Host) -> anyhow::Result<TaskGraph> 
         if group.is_empty() {
             bail!("no task has default = true; name a task or family (see `zox list`)");
         }
-        let kept: Vec<Pick> = group.into_iter().filter(|pk| keep(pk.cell)).collect();
-        if kept.is_empty() {
+        // Tasks without a key are kept, but those with it must leave one that matches, so a
+        // typo in a set's `-m` can't quietly run only the tasks without the key.
+        let has = |picks: &[Pick], k: &str| picks.iter().any(|pk| pk.cell.params.contains_key(k));
+        let (kept, dropped): (Vec<Pick>, Vec<Pick>) =
+            group.into_iter().partition(|pk| keep(pk.cell));
+        if kept.is_empty() || f.keys().any(|k| has(&dropped, k) && !has(&kept, k)) {
             bail!("{name}: no task matches {}", show(f));
         }
         for pk in kept {
@@ -319,10 +326,23 @@ pub fn plan(p: &Project, r: &Request, host: &Host) -> anyhow::Result<TaskGraph> 
             };
             let differ: Vec<&String> = a.keys().filter(|k| a[*k].value != b[*k].value).collect();
             if !differ.is_empty() {
-                let show = |m: &BTreeMap<String, OptionValue>| {
+                // Where each value came from: the set that pinned it, the command line (after a
+                // set, maybe), or else the route that named the task.
+                let show = |m: &BTreeMap<String, OptionValue>, route: &str| {
                     let kv: Vec<String> = differ
                         .iter()
-                        .map(|k| format!("{k}={}", m[*k].value))
+                        .map(|k| {
+                            let from = match m[*k].source.as_str() {
+                                "cli" if route.starts_with("set ") => {
+                                    format!("command line, after {route}")
+                                }
+                                "cli" => "command line".into(),
+                                s => s
+                                    .strip_prefix("set:")
+                                    .map_or(route.into(), |s| format!("set {s}")),
+                            };
+                            format!("{k}={} ({from})", m[*k].value)
+                        })
                         .collect();
                     kv.join(", ")
                 };
@@ -331,10 +351,9 @@ pub fn plan(p: &Project, r: &Request, host: &Host) -> anyhow::Result<TaskGraph> 
                     false => "",
                 };
                 bail!(
-                    "{id} is named twice with different options: {} ({from_a}) and {} ({}){hint}",
-                    show(a),
-                    show(&b),
-                    pk.from
+                    "{id} is named twice with different options: {} and {}{hint}",
+                    show(a, from_a),
+                    show(&b, &pk.from)
                 );
             }
         }
@@ -675,7 +694,8 @@ commands = [["{posargs}", ""]]
         let both = format!(
             "{SETS}\n[tool.zox.tasks.bench]\noptions.cov = {{ default = \"x\" }}\n\
             commands = [[\"b\"]]\n[tool.zox.tasks.both]\ntasks = [\"test\", \"bench\"]\n\
-            [tool.zox.tasks.cond]\ntasks = [\"lint\", {{ task = \"test\", when = {{ host.os = \"windows\" }} }}]\n"
+            [tool.zox.tasks.cond]\ntasks = [\"lint\", {{ task = \"test\", when = {{ host.os = \"windows\" }} }}]\n\
+            [tool.zox.tasks.rev]\ntasks = [\"bench\", \"test\"]\n"
         );
         let dir = TempDir::new().unwrap();
         std::fs::write(dir.path().join("pyproject.toml"), both).unwrap();
@@ -691,9 +711,51 @@ commands = [["{posargs}", ""]]
             e.contains("--cov means different things to test and bench"),
             "{e}"
         );
+        // Whichever member declares it first, and however it is spelled.
+        for t in [
+            &["rev", "--cov"][..],
+            &["rev", "--no-cov"],
+            &["rev", "--cov=x"],
+        ] {
+            let e = format!("{:#}", request(&toks(t), vec![], vec![], &p).err().unwrap());
+            assert!(
+                e.contains("--cov means different things to bench and test"),
+                "{t:?}: {e}"
+            );
+        }
         // Which members count is decided before conditions: valid here, and reaches no task.
         let r = request(&toks(&["cond", "--cov"]), vec![], vec![], &p).unwrap();
         assert_eq!(keys(&plan(&p, &r, &host(&[])).unwrap()), ["lint"]);
+    }
+
+    #[test]
+    fn a_conflict_names_where_each_value_came_from() {
+        let e = format!(
+            "{:#}",
+            plan_of(SETS, &["nested", "check"], &[], &[]).unwrap_err()
+        );
+        assert!(
+            e.contains("cov=true (set nested) and cov=false (set check)"),
+            "{e}"
+        );
+        let e = format!(
+            "{:#}",
+            plan_tokens(&["check", "--cov", "check"]).unwrap_err()
+        );
+        assert!(
+            e.contains("cov=true (command line, after set check) and cov=false (set check)"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn m_in_a_set_must_match_a_task_with_its_key() {
+        // A typo must not quietly run only the tasks without the key.
+        let e = format!(
+            "{:#}",
+            plan_of(SETS, &["check"], &["python=3.1"], &[]).unwrap_err()
+        );
+        assert!(e.contains("check: no task matches -m python=3.1"), "{e}");
     }
 
     #[test]

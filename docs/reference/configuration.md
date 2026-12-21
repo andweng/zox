@@ -355,7 +355,8 @@ the set itself never shows up in the run, the plan or the report. Two things dif
 the tasks, so that a set mixing families stays usable:
 
 - `-m` treats the set as one target. `zox run check -m python=3.13` leaves out the tasks with no
-  3.13 cell, and is an error only when nothing in the set is left.
+  3.13 cell. It is an error only when no task in the set with a `python` key matches, so a typo
+  such as `-m python=3.1` stops the run rather than running only `lint`.
 - An option given after a set reaches every task in it, at any depth, that declares the option:
   `zox run check --cov` gives `--cov` to each `test` task. It wins over a value the set pins, as
   an outer set's pin wins over an inner one's. It must mean the same to every task that declares

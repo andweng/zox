@@ -112,7 +112,13 @@ fn run(cli: Cli, posargs: Vec<String>) -> anyhow::Result<ExitCode> {
                     let entries: Vec<String> = s
                         .entries
                         .iter()
-                        .filter(|e| e.applies(&host, &mut seen))
+                        .filter(|e| {
+                            e.applies(&host, &mut seen)
+                                && (p.set(&e.name).is_none()
+                                    || !p
+                                        .expand(&e.name, &Default::default(), &host, &mut seen)
+                                        .is_empty())
+                        })
                         .map(|e| p.typed(e))
                         .collect();
                     let entries = match entries.is_empty() {
