@@ -503,3 +503,47 @@ fn help_after_a_set_lists_each_members_options() {
     );
     assert!(out.ends_with("test takes no options\n"), "{out}");
 }
+
+#[test]
+fn list_shows_sets_among_tasks() {
+    let dir = project(SETS);
+    let out = stdout(&zox(dir.path(), &["list"]));
+    let lines: Vec<&str> = out.lines().filter(|l| !l.starts_with(' ')).collect();
+    assert_eq!(
+        lines,
+        [
+            "lint (default)",
+            "test (default)",
+            "check (set): lint, test",
+            "fix (set): lint --fix",
+            "docs (set): nothing on this host"
+        ]
+    );
+    let with = Command::new(env!("CARGO_BIN_EXE_zox"))
+        .arg("list")
+        .env("ZOX_SETS_DOCS", "1")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(stdout(&with).contains("docs (set): test\n"));
+}
+
+#[test]
+fn graph_of_a_set_is_its_members_plan() {
+    let dir = project(SETS);
+    assert_eq!(
+        stdout(&zox(dir.path(), &["graph", "check"])),
+        stdout(&zox(dir.path(), &["graph", "lint", "test"]))
+    );
+}
+
+#[test]
+fn tab_completes_sets_and_their_options() {
+    let dir = project(SETS);
+    let offered = |words: &[&str]| completions(dir.path(), words);
+    assert_eq!(offered(&["ch"]), ["check"]);
+    assert_eq!(
+        offered(&["run", "check", "--"]),
+        ["--fix", "--no-fix", "--help"]
+    );
+}

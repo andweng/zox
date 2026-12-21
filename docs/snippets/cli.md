@@ -25,7 +25,7 @@ Run the selected tasks (the default command).
 zox run [OPTIONS] [TARGET [OPTION]...]...
 ```
 
-- `TARGET [OPTION]...`: Task families or exact task IDs, each followed by its options (`TARGET --help` lists them); defaults to tasks with `default = true`. Arguments after `--` go to `{posargs}`.
+- `TARGET [OPTION]...`: Task families, task IDs or sets, each followed by its options (`TARGET --help` lists them); defaults to tasks with `default = true`. Arguments after `--` go to `{posargs}`.
 - `-m KEY=VALUE`: Matrix filter, repeatable: values for one key are ORed, keys are ANDed.
 - `--parallel N`: The most tasks to run at once (default: as many as the CPU pool fits).
 - `--fail-fast`: Cancel running tasks and start no more after the first failure.
@@ -68,7 +68,7 @@ Print the exact plan `run` would execute.
 zox graph [OPTIONS] [TARGET [OPTION]...]...
 ```
 
-- `TARGET [OPTION]...`: Task families or exact task IDs, each followed by its options (`TARGET --help` lists them); defaults to tasks with `default = true`. Arguments after `--` go to `{posargs}`.
+- `TARGET [OPTION]...`: Task families, task IDs or sets, each followed by its options (`TARGET --help` lists them); defaults to tasks with `default = true`. Arguments after `--` go to `{posargs}`.
 - `-m KEY=VALUE`: Matrix filter, repeatable: values for one key are ORed, keys are ANDed.
 - `--format FORMAT`: What to print: the plan as JSON, or its dependency graph as Graphviz DOT. Default: `json`. Values: `json`, `dot`.
 

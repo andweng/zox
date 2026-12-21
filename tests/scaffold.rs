@@ -564,6 +564,24 @@ fn add_refuses_a_duplicate_and_zox_wheel() {
 }
 
 #[test]
+fn add_refuses_an_existing_set() {
+    let text = format!(
+        "{}\n[tool.zox.tasks.lint]\ncommands = [[\"ruff\"]]\n\
+         [tool.zox.tasks.check]\ntasks = [\"lint\"]\n",
+        common::PYPROJECT
+    );
+    let dir = locked(&text);
+    let o = add(dir.path(), &["check", "--", "echo", "hi"], None);
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("pyproject.toml already has a set check"),
+        "{}",
+        stderr(&o)
+    );
+    assert_eq!(read(dir.path(), "pyproject.toml"), text);
+}
+
+#[test]
 fn add_allows_a_command_name() {
     let dir = locked(common::PYPROJECT);
     let o = add(dir.path(), &["init", "--", "x"], None);

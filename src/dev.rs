@@ -25,6 +25,11 @@ pub fn main(args: &DevArgs, posargs: &[String]) -> anyhow::Result<ExitCode> {
     let cwd = std::env::current_dir()?;
     let root = config::find_root(&cwd)?;
     let p = config::parse(&root)?;
+    if p.set("dev").is_some() {
+        bail!(
+            "this project has a set named dev, which `zox dev` shadows; run it with `zox run dev`"
+        );
+    }
     if p.cells().any(|c| c.family == "dev") {
         bail!(
             "this project has a task family named dev, which `zox dev` shadows; run it with `zox run dev`"

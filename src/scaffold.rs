@@ -615,12 +615,14 @@ pub fn add(cwd: &Path, name: &str, command: &[String]) -> anyhow::Result<ExitCod
     if name == crate::config::WHEEL {
         bail!("the family name {name:?} is reserved for wheel builds");
     }
-    if found.is_some()
-        && crate::config::parse(&root)?
-            .cells()
-            .any(|c| c.family == name)
-    {
-        bail!("{} already has a task family {name}", shown.display());
+    if found.is_some() {
+        let p = crate::config::parse(&root)?;
+        if p.set(name).is_some() {
+            bail!("{} already has a set {name}", shown.display());
+        }
+        if p.cells().any(|c| c.family == name) {
+            bail!("{} already has a task family {name}", shown.display());
+        }
     }
     let f = match root.join("pyproject.toml").is_file() {
         true => Some(Facts::read(&root)?),

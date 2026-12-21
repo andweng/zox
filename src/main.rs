@@ -105,17 +105,34 @@ fn run(cli: Cli, posargs: Vec<String>) -> anyhow::Result<ExitCode> {
             }
             let p = config::parse(&root()?)?;
             let (host, mut seen) = (zox::cond::Host::current(), Default::default());
-            let mut shown = std::collections::HashSet::new();
             let mut out = String::new();
-            for c in p.cells() {
-                let mark = if p.is_default(&c.id, &host, &mut seen) {
-                    " (default)"
-                } else {
-                    ""
-                };
-                out.push_str(&format!("{}{mark}\n", c.id));
-                if shown.insert(&c.family) {
-                    out.push_str(&indented(p.options(&c.family)));
+            for name in p.names() {
+                // A set: its entries as typed, less those a condition drops on this host.
+                if let Some(s) = p.set(name) {
+                    let entries: Vec<String> = s
+                        .entries
+                        .iter()
+                        .filter(|e| e.applies(&host, &mut seen))
+                        .map(|e| p.typed(e))
+                        .collect();
+                    let entries = match entries.is_empty() {
+                        true => "nothing on this host".to_string(),
+                        false => entries.join(", "),
+                    };
+                    out.push_str(&format!("{name} (set): {entries}\n"));
+                    continue;
+                }
+                // A family: its cells, with its options under the first.
+                for (i, c) in p.cells().filter(|c| &c.family == name).enumerate() {
+                    let mark = if p.is_default(&c.id, &host, &mut seen) {
+                        " (default)"
+                    } else {
+                        ""
+                    };
+                    out.push_str(&format!("{}{mark}\n", c.id));
+                    if i == 0 {
+                        out.push_str(&indented(p.options(name)));
+                    }
                 }
             }
             emit(&out)?;
