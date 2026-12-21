@@ -1,0 +1,23 @@
+[tool.zox.tasks.lint]
+groups = ["dev"]
+options.fix = { type = "flag", help = "Fix what ruff can" }
+commands = [["ruff", "check", ".", { add = ["--fix"], when = { opt.fix = true } }]]
+
+[tool.zox.tasks.type]
+groups = ["dev"]
+commands = [["mypy", "src"]]
+
+[tool.zox.tasks.test]
+groups = ["dev"]
+matrix = { python = ["3.12", "3.13"] }
+options.cov = { type = "flag", help = "Measure coverage" }
+commands = [["pytest", { add = ["--cov"], when = { opt.cov = true } }, "{posargs}"]]
+
+[tool.zox.tasks.check]
+tasks = ["lint", "type", "test"]
+
+[tool.zox.tasks.quick]
+tasks = ["lint", "test[python=3.13]"]
+
+[tool.zox.tasks.fix]
+tasks = [{ task = "lint", options = { fix = true } }]

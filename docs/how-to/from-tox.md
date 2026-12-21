@@ -15,6 +15,7 @@ This page maps tox's concepts to zox's and walks through moving a `tox.toml` to 
 | `allowlist_externals` | Nothing to set: a task can run any program on `PATH` |
 | An environment that only runs programs from outside it, with no `deps` | A [host task](host-tasks.md), with `runtime = "host"` and no environment |
 | `depends` | [`depends_on`](../reference/configuration.md#depends_on) |
+| `labels`, `tox -m NAME` | A [set](../reference/configuration.md#sets), run as `zox run NAME` |
 | `skip_install`, `package`, `use_develop` | [`package`](../reference/configuration.md#package): `none`, `editable`, `wheel` or `sdist` |
 | `{posargs}` | `{posargs}` |
 | `tox -e NAME` | `zox run NAME` |

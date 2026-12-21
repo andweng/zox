@@ -345,14 +345,13 @@ fn examples_resolve() {
         std::fs::copy(&src, dir.path().join("zox.toml")).unwrap();
         std::fs::write(dir.path().join("uv.lock"), "").unwrap();
         let p = zox::config::parse(dir.path()).unwrap_or_else(|e| panic!("{name}: {e:#}"));
-        let mut families: Vec<String> = p.cells().map(|c| c.family.clone()).collect();
-        families.dedup();
-        for family in families {
-            let plan = zox::select::request(std::slice::from_ref(&family), vec![], vec![], &p)
+        // Every family and set, as `zox run NAME` would plan it.
+        for target in p.names() {
+            let plan = zox::select::request(std::slice::from_ref(target), vec![], vec![], &p)
                 .and_then(|r| zox::select::plan(&p, &r, &zox::cond::Host::current()))
                 .and_then(|g| zox::config::require_inputs(&g, dir.path()));
             if let Err(e) = plan {
-                panic!("{name}, family {family}: {e:#}");
+                panic!("{name}, {target}: {e:#}");
             }
         }
         let (host, mut seen) = (zox::cond::Host::current(), Default::default());

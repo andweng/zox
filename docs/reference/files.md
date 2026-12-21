@@ -166,7 +166,7 @@ Each value in `tasks`:
 | `family` | string | The family the task belongs to: its `[tasks.NAME]`. |
 | `default` | boolean | Whether `zox run` with no targets runs it. |
 | `params` | object | Its matrix values, such as `{"python": "3.12"}`. Empty without a matrix. |
-| `options` | object | Its [options](configuration.md#options), keyed by name. Each is an object of `value` (a string; `"true"` or `"false"` for a flag) and `source`, where the value came from: `"cli"`, `"env:NAME"`, `"file:PATH"`, `"dev:NAME"`, `"set:NAME"` (the set whose entry pinned it) or `"default"`. |
+| `options` | object | Its [options](configuration.md#options), keyed by name. Each is an object of `value` (a string; `"true"` or `"false"` for a flag) and `source`, where the value came from: `"cli"`, `"env:NAME"`, `"file:PATH"`, `"dev:NAME"`, `"set:NAME"` (the [set](configuration.md#sets) whose entry pinned it) or `"default"`. |
 | `cpus` | integer or `"auto"` | The CPUs the task reserves, after `{opt.NAME}` is resolved. `"auto"` reserves every CPU. |
 | `runtime` | string | How the task's environment is prepared: `"python"` or `"host"`. New values may come without a new format version, so accept any string. |
 | `python` | string or null | The Python request passed to `uv`, or `null` for uv's default. Always `null` for a host task. |

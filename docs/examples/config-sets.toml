@@ -1,0 +1,23 @@
+[tasks.lint]
+groups = ["dev"]
+options.fix = { type = "flag", help = "Fix what ruff can" }
+commands = [["ruff", "check", ".", { add = ["--fix"], when = { opt.fix = true } }]]
+
+[tasks.type]
+groups = ["dev"]
+commands = [["mypy", "src"]]
+
+[tasks.test]
+groups = ["dev"]
+matrix = { python = ["3.12", "3.13"] }
+options.cov = { type = "flag", help = "Measure coverage" }
+commands = [["pytest", { add = ["--cov"], when = { opt.cov = true } }, "{posargs}"]]
+
+[tasks.check]
+tasks = ["lint", "type", "test"]
+
+[tasks.quick]
+tasks = ["lint", "test[python=3.13]"]
+
+[tasks.fix]
+tasks = [{ task = "lint", options = { fix = true } }]
