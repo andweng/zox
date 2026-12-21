@@ -16,6 +16,7 @@ noxfile.
 | `session.posargs` | `{posargs}` |
 | `session.env`, `env=` | [`env`](../reference/configuration.md#env) |
 | `requires=` | [`depends_on`](../reference/configuration.md#depends_on) |
+| `tags=`, `nox -t NAME` | A [set](../reference/configuration.md#sets), run as `zox run NAME` |
 | `nox.options.sessions`, `default=False` | [`default`](../reference/configuration.md#default) |
 | `nox.options.default_venv_backend = "uv"` | Nothing to set: zox always uses uv |
 | `venv_backend="none"`, `python=False` | A [host task](host-tasks.md), with `runtime = "host"` |

@@ -25,6 +25,11 @@ pub fn main(args: &DevArgs, posargs: &[String]) -> anyhow::Result<ExitCode> {
     let cwd = std::env::current_dir()?;
     let root = config::find_root(&cwd)?;
     let p = config::parse(&root)?;
+    if p.set("dev").is_some() {
+        bail!(
+            "this project has a set named dev, which `zox dev` shadows; run it with `zox run dev`"
+        );
+    }
     if p.cells().any(|c| c.family == "dev") {
         bail!(
             "this project has a task family named dev, which `zox dev` shadows; run it with `zox run dev`"
@@ -287,7 +292,15 @@ pub fn answers(
     seen: &mut InputProvenance,
     interactive: bool,
 ) -> anyhow::Result<Answers> {
-    let (mut given, mut from_saved, mut notes) = (flags.clone(), vec![], vec![]);
+    let value = |value: &str, source: &str| OptionValue {
+        value: value.into(),
+        source: source.into(),
+    };
+    let mut given: BTreeMap<_, _> = flags
+        .iter()
+        .map(|(k, v)| (k.clone(), value(v, "cli")))
+        .collect();
+    let (mut from_saved, mut notes) = (vec![], vec![]);
     for (name, d) in decls {
         let Some(v) = saved
             .options
@@ -298,19 +311,16 @@ pub fn answers(
         };
         match check(&d.kind, v, "saved") {
             Ok(v) => {
-                given.insert(name.clone(), v);
+                given.insert(name.clone(), value(&v, "saved"));
                 from_saved.push(name.clone());
             }
             Err(e) => notes.push(format!("ignoring the saved answer {name} = {v:?}: {e}")),
         }
     }
-    let mut values = match interactive {
+    let values = match interactive {
         true => options::resolve_known(decls, &given, root, host, seen)?,
         false => options::resolve(decls, &given, root, host, seen)?,
     };
-    for name in &from_saved {
-        values.get_mut(name).expect("resolved").source = "saved".into();
-    }
     // Under `ask`, a saved answer is only what Enter keeps.
     let reused = if ask { vec![] } else { from_saved };
     let to_ask = match interactive {

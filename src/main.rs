@@ -67,13 +67,21 @@ fn root() -> anyhow::Result<PathBuf> {
 fn plan(root: &Path, s: &Selection, posargs: Vec<String>) -> anyhow::Result<Option<TaskGraph>> {
     let p = config::parse(root)?;
     let r = select::request(&s.targets, s.matrix.clone(), posargs, &p)?;
-    if let Some(family) = &r.help {
-        let lines = indented(p.options(family));
-        emit(&if lines.is_empty() {
-            format!("{family} takes no options\n")
-        } else {
-            format!("{family} options:\n{lines}")
-        })?;
+    if let Some(name) = &r.help {
+        // A set's help is each of its families' in turn.
+        let families = match p.set(name) {
+            Some(_) => p.members(name),
+            None => vec![name.as_str()],
+        };
+        let mut out = String::new();
+        for family in families {
+            let lines = indented(p.options(family));
+            out += &match lines.is_empty() {
+                true => format!("{family} takes no options\n"),
+                false => format!("{family} options:\n{lines}"),
+            };
+        }
+        emit(&out)?;
         return Ok(None);
     }
     let g = select::plan(&p, &r, &zox::cond::Host::current())?;
@@ -97,17 +105,40 @@ fn run(cli: Cli, posargs: Vec<String>) -> anyhow::Result<ExitCode> {
             }
             let p = config::parse(&root()?)?;
             let (host, mut seen) = (zox::cond::Host::current(), Default::default());
-            let mut shown = std::collections::HashSet::new();
             let mut out = String::new();
-            for c in p.cells() {
-                let mark = if p.is_default(&c.id, &host, &mut seen) {
-                    " (default)"
-                } else {
-                    ""
-                };
-                out.push_str(&format!("{}{mark}\n", c.id));
-                if shown.insert(&c.family) {
-                    out.push_str(&indented(p.options(&c.family)));
+            for name in p.names() {
+                // A set: its entries as typed, less those a condition drops on this host.
+                if let Some(s) = p.set(name) {
+                    let entries: Vec<String> = s
+                        .entries
+                        .iter()
+                        .filter(|e| {
+                            e.applies(&host, &mut seen)
+                                && (p.set(&e.name).is_none()
+                                    || !p
+                                        .expand(&e.name, &Default::default(), &host, &mut seen)
+                                        .is_empty())
+                        })
+                        .map(|e| p.typed(e))
+                        .collect();
+                    let entries = match entries.is_empty() {
+                        true => "nothing on this host".to_string(),
+                        false => entries.join(", "),
+                    };
+                    out.push_str(&format!("{name} (set): {entries}\n"));
+                    continue;
+                }
+                // A family: its cells, with its options under the first.
+                for (i, c) in p.cells().filter(|c| &c.family == name).enumerate() {
+                    let mark = if p.is_default(&c.id, &host, &mut seen) {
+                        " (default)"
+                    } else {
+                        ""
+                    };
+                    out.push_str(&format!("{}{mark}\n", c.id));
+                    if i == 0 {
+                        out.push_str(&indented(p.options(name)));
+                    }
                 }
             }
             emit(&out)?;

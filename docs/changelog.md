@@ -15,6 +15,14 @@ This page lists the changes in each release of zox, newest first.
   groups for `python` or a program in `.venv`; and otherwise a host task.
 - A task family named `init` or `add` now runs only as `zox run init` or `zox run add`, as `list`
   and `graph` do.
+- Sets: `[tasks.check]` with `tasks = ["lint", "type", "test"]` makes `zox run check` run those
+  tasks as if you typed them, with `-m`, their options and the arguments after `--` reaching
+  them. An entry can pin a matrix cell or options, as `{ task = "lint", options = { fix = true } }`
+  does. See [Sets](reference/configuration.md#sets).
+- Options belong to a task, not its family, so
+  `zox run 'test[python=3.13]' --cov 'test[python=3.12]'` now runs, with coverage on 3.13 only.
+- `plan.json` and `zox graph --format json` are version 3: an option's `source` can be
+  `"set:NAME"`, the set that pinned its value.
 
 ## 0.3.2 (2026-12-19)
 

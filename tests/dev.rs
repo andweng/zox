@@ -112,6 +112,22 @@ fn dev_refuses_a_dev_task_family() {
 }
 
 #[test]
+fn dev_refuses_a_dev_set() {
+    let toml = "[tool.zox.tasks.lint]\ncommands = [[\"ruff\"]]\n\
+                [tool.zox.tasks.dev]\ntasks = [\"lint\"]\n";
+    let dir = dev_project(toml, false);
+    let o = zox(dir.path(), &["dev"]);
+    assert_eq!(code(&o), Some(2), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains(
+            "this project has a set named dev, which `zox dev` shadows; run it with `zox run dev`"
+        ),
+        "{}",
+        stderr(&o)
+    );
+}
+
+#[test]
 fn dev_refuses_to_rebuild_its_own_env() {
     let dir = dev_project("", false);
     let bin = dir.path().join(".venv").join(zox::sys::VENV_BIN);

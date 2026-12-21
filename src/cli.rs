@@ -68,7 +68,7 @@ pub enum CacheCmd {
 
 #[derive(Args)]
 pub struct Selection {
-    /// Task families or exact task IDs, each followed by its options (`TARGET --help` lists
+    /// Task families, task IDs or sets, each followed by its options (`TARGET --help` lists
     /// them); defaults to tasks with `default = true`. Arguments after `--` go to `{posargs}`.
     #[arg(
         trailing_var_arg = true,
@@ -166,12 +166,6 @@ fn words_before() -> Vec<String> {
     before
 }
 
-/// The family a word on the command line names, as a family or a task ID.
-fn family<'a>(p: &'a crate::config::Project, word: &str) -> Option<&'a str> {
-    let cell = p.cells().find(|c| c.id == word || c.family == word)?;
-    Some(&cell.family)
-}
-
 /// The matrix key whose value is being completed, when bash split `-m KEY=VALUE` at the `=`:
 /// the word before is `-m`, then `KEY=` or, with nothing after the `=`, `KEY`.
 fn split_key(before: &[String]) -> Option<&str> {
@@ -192,7 +186,7 @@ pub fn completing() -> clap::Command {
     let before = words_before();
     // `TARGET --help` lists a task's options; after `-m KEY=` it would be a value.
     let splitting = split_key(&before).is_some();
-    if !splitting && !before.iter().any(|w| family(&p, w).is_some()) {
+    if !splitting && !before.iter().any(|w| p.target_options(w).is_some()) {
         return cmd;
     }
     let hide = |c: clap::Command| {
@@ -235,10 +229,7 @@ fn targets(current: &OsStr) -> Vec<CompletionCandidate> {
         let values = pairs(&p).into_iter().filter(|(k, _)| k == key);
         return starting(current, values.map(|(_, v)| v.into()).collect());
     }
-    let named = before
-        .iter()
-        .rev()
-        .find_map(|w| Some(p.options(family(&p, w)?)));
+    let named = before.iter().rev().find_map(|w| p.target_options(w));
     if let Some(decls) = named {
         let option = before.last().and_then(|w| decls.get(w.strip_prefix("--")?));
         if let Some(d) = option.filter(|d| d.kind != Kind::Flag) {
@@ -250,7 +241,7 @@ fn targets(current: &OsStr) -> Vec<CompletionCandidate> {
         }
         if current.starts_with('-') {
             let mut flags = vec![];
-            for (name, d) in decls {
+            for (name, d) in &decls {
                 let help = d.help.clone().map(Into::into);
                 flags.push(CompletionCandidate::new(format!("--{name}")).help(help));
                 if d.kind == Kind::Flag {
@@ -260,11 +251,9 @@ fn targets(current: &OsStr) -> Vec<CompletionCandidate> {
             return starting(current, flags);
         }
     }
-    let mut families: Vec<&str> = p.cells().map(|c| c.family.as_str()).collect();
-    families.dedup();
     starting(
         current,
-        families.into_iter().map(CompletionCandidate::new).collect(),
+        p.names().iter().map(CompletionCandidate::new).collect(),
     )
 }
 

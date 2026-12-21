@@ -3,7 +3,7 @@
 
 use crate::cond::Host;
 use crate::config::{Cell, Project, add_builds};
-use crate::ir::{DependencyRef, InputProvenance, TaskGraph, TaskSpec, topo_order};
+use crate::ir::{DependencyRef, InputProvenance, OptionValue, TaskGraph, TaskSpec, topo_order};
 use crate::options::{self, Kind, OptDecl};
 use anyhow::{Context, bail};
 use indexmap::IndexMap;
@@ -44,7 +44,7 @@ pub struct Request {
     pub targets: Vec<Target>,
     pub filters: Filters,
     pub posargs: Vec<String>,
-    /// The family whose options `TARGET --help` asked for.
+    /// The family or set whose options `TARGET --help` asked for.
     pub help: Option<String>,
 }
 
@@ -52,8 +52,8 @@ pub struct Request {
 const OWN_FLAGS: [&str; 4] = ["parallel", "fail-fast", "verbose", "format"];
 
 /// Reads `TARGET OPTION*`, repeated, from the tokens after `zox`'s own flags. Options
-/// bind to the target before them; `-m K=V` and `-mK=V` may appear anywhere. A repeated
-/// option keeps its last value.
+/// bind to the target before them, or after a set, to each of its tasks that declares them;
+/// `-m K=V` and `-mK=V` may appear anywhere. A repeated option keeps its last value.
 pub fn request(
     tokens: &[String],
     mut filters: Vec<String>,
@@ -68,9 +68,8 @@ pub fn request(
         } else if let Some(f) = tok.strip_prefix("-m") {
             filters.push(f.to_string());
         } else if !tok.starts_with('-') {
-            let family = p.cell(tok).map_or(tok.as_str(), |c| c.family.as_str());
-            if !p.cells().any(|c| c.family == family) {
-                bail!("{tok:?} is not a task ID or family (see `zox list`)");
+            if p.target_options(tok).is_none() {
+                bail!("{tok:?} is not a task ID, family or set (see `zox list`)");
             }
             targets.push(Target {
                 name: tok.clone(),
@@ -80,6 +79,7 @@ pub fn request(
             let Some(t) = targets.last_mut() else {
                 bail!("{tok} must follow a target");
             };
+            let set = p.set(&t.name).is_some();
             let family = p
                 .cell(&t.name)
                 .map_or(t.name.as_str(), |c| c.family.as_str());
@@ -87,7 +87,14 @@ pub fn request(
                 help = Some(family.to_string());
                 continue;
             }
-            let Some((name, value)) = option_flag(tok, &mut it, p.options(family))? else {
+            // After a set, a name its tasks declare differently has no one way to parse.
+            if set && let Some(o) = tok.strip_prefix("--") {
+                let name = o.split_once('=').map_or(o, |(n, _)| n);
+                p.set_option(&t.name, name)?;
+                p.set_option(&t.name, name.strip_prefix("no-").unwrap_or(name))?;
+            }
+            let decls = p.target_options(&t.name).context("a known target")?;
+            let Some((name, value)) = option_flag(tok, &mut it, &decls)? else {
                 let shown = tok.split_once('=').map_or(tok.as_str(), |(n, _)| n);
                 let hint = if OWN_FLAGS.contains(&shown.strip_prefix("--").unwrap_or("")) {
                     "; zox's own flags go before the first target"
@@ -96,7 +103,11 @@ pub fn request(
                 } else {
                     ""
                 };
-                bail!("task {family} has no option {shown} (see `zox run {family} --help`){hint}");
+                let what = match set {
+                    true => format!("no task in set {family} has option {shown}"),
+                    false => format!("task {family} has no option {shown}"),
+                };
+                bail!("{what} (see `zox run {family} --help`){hint}");
             };
             t.options.insert(name, value);
         }
@@ -141,6 +152,14 @@ pub fn option_flag(
     Ok(Some((name.to_string(), value)))
 }
 
+/// A cell a target picks, with the option values it was given and where they came from.
+struct Pick<'a> {
+    cell: &'a Cell,
+    options: BTreeMap<String, OptionValue>,
+    /// `command line`, or `set NAME`, for errors.
+    from: String,
+}
+
 /// The plan to run: the roots the request picks, then their dependency
 /// closure, each task resolved once, in plan order. Only roots receive the posargs.
 pub fn plan(p: &Project, r: &Request, host: &Host) -> anyhow::Result<TaskGraph> {
@@ -154,14 +173,29 @@ pub fn plan(p: &Project, r: &Request, host: &Host) -> anyhow::Result<TaskGraph> 
         },
         ..Default::default()
     };
-    let groups: Vec<(String, Vec<&Cell>)> = if r.targets.is_empty() {
+    let from = || "command line".to_string();
+    let cells = |name: &str| -> Vec<&Cell> {
+        match p.cell(name) {
+            Some(c) => vec![c],
+            None => p.cells().filter(|c| c.family == name).collect(),
+        }
+    };
+    let groups: Vec<(String, Vec<Pick>)> = if r.targets.is_empty() {
         let seen = &mut g.provenance;
         let defaults: Vec<&Cell> = p
             .cells()
             .filter(|c| p.is_default(&c.id, host, seen))
             .collect();
+        let pick = |cell| Pick {
+            cell,
+            options: BTreeMap::new(),
+            from: from(),
+        };
         if r.filters.is_empty() {
-            vec![("the default tasks".into(), defaults)]
+            vec![(
+                "the default tasks".into(),
+                defaults.into_iter().map(pick).collect(),
+            )]
         } else {
             // A bare `-m` moves each default cell along the filtered keys, keeping its other
             // values, and each default family must then match, as a named target must.
@@ -183,53 +217,82 @@ pub fn plan(p: &Project, r: &Request, host: &Host) -> anyhow::Result<TaskGraph> 
                 .into_iter()
                 .map(|fam| {
                     let cells = p.cells().filter(|c| c.family == fam && moved(c));
-                    (fam.to_string(), cells.collect())
+                    (fam.to_string(), cells.map(pick).collect())
                 })
                 .collect()
         }
     } else {
-        r.targets
-            .iter()
-            .map(|t| {
-                let group: Vec<&Cell> = match p.cell(&t.name) {
-                    Some(c) => vec![c],
-                    None => p.cells().filter(|c| c.family == t.name).collect(),
-                };
-                if group.is_empty() {
-                    bail!("{:?} is not a task ID or family (see `zox list`)", t.name);
+        let mut groups = Vec::new();
+        for t in &r.targets {
+            let given: BTreeMap<_, _> = t
+                .options
+                .iter()
+                .map(|(k, v)| {
+                    let (value, source) = (v.clone(), "cli".into());
+                    (k.clone(), OptionValue { value, source })
+                })
+                .collect();
+            let picks: Vec<Pick> = if p.set(&t.name).is_some() {
+                // A set is one target: its tasks as if typed, each with the options it reaches.
+                let name = &t.name;
+                if let Some(k) = t
+                    .options
+                    .keys()
+                    .find(|k| !p.target_options(name).is_some_and(|o| o.contains_key(*k)))
+                {
+                    bail!("no task in set {name} has option --{k} (see `zox run {name} --help`)");
                 }
-                Ok((t.name.clone(), group))
-            })
-            .collect::<anyhow::Result<_>>()?
+                let leaves = p.expand(name, &given, host, &mut g.provenance);
+                let picks: Vec<Pick> = leaves
+                    .iter()
+                    .flat_map(|l| {
+                        cells(&l.name).into_iter().map(|cell| Pick {
+                            cell,
+                            options: l.options.clone(),
+                            from: format!("set {}", l.via),
+                        })
+                    })
+                    .collect();
+                if picks.is_empty() {
+                    bail!("set {name} has no tasks on this host");
+                }
+                picks
+            } else {
+                let group = cells(&t.name);
+                let Some(c) = group.first() else {
+                    bail!(
+                        "{:?} is not a task ID, family or set (see `zox list`)",
+                        t.name
+                    );
+                };
+                let family = &c.family;
+                if let Some(k) = t
+                    .options
+                    .keys()
+                    .find(|k| !p.options(family).contains_key(*k))
+                {
+                    bail!("task {family} has no option --{k} (see `zox run {family} --help`)");
+                }
+                group
+                    .into_iter()
+                    .map(|cell| Pick {
+                        cell,
+                        options: given.clone(),
+                        from: from(),
+                    })
+                    .collect()
+            };
+            groups.push((t.name.clone(), picks));
+        }
+        groups
     };
-
-    // Options bind to the target's family; a family named twice must be given the same ones.
-    let mut cli: BTreeMap<&str, &BTreeMap<String, String>> = BTreeMap::new();
-    for t in &r.targets {
-        let family = p
-            .cell(&t.name)
-            .map_or(t.name.as_str(), |c| c.family.as_str());
-        if let Some(k) = t
-            .options
-            .keys()
-            .find(|k| !p.options(family).contains_key(*k))
-        {
-            bail!("task {family} has no option --{k} (see `zox run {family} --help`)");
-        }
-        if cli
-            .insert(family, &t.options)
-            .is_some_and(|prev| prev != &t.options)
-        {
-            bail!("{family} is named twice with different options");
-        }
-    }
 
     let f = &r.filters;
     for key in f.keys() {
         if !groups
             .iter()
-            .flat_map(|(_, cs)| cs)
-            .any(|c| c.params.contains_key(key))
+            .flat_map(|(_, picks)| picks)
+            .any(|pk| pk.cell.params.contains_key(key))
         {
             bail!("-m {key}=...: no selected task has a matrix key {key:?}");
         }
@@ -238,22 +301,67 @@ pub fn plan(p: &Project, r: &Request, host: &Host) -> anyhow::Result<TaskGraph> 
         f.iter()
             .all(|(k, vs)| c.params.get(k).is_none_or(|v| vs.contains(v)))
     };
-    let mut roots: Vec<String> = Vec::new();
-    for (name, group) in &groups {
+    // Options bind to tasks: a task reached twice must resolve to the same values both times.
+    let mut roots: IndexMap<String, (BTreeMap<String, OptionValue>, String)> = IndexMap::new();
+    for (name, group) in groups {
         if group.is_empty() {
             bail!("no task has default = true; name a task or family (see `zox list`)");
         }
-        let kept: Vec<&&Cell> = group.iter().filter(|c| keep(c)).collect();
-        if kept.is_empty() {
+        // Tasks without a key are kept, but those with it must leave one that matches, so a
+        // typo in a set's `-m` can't quietly run only the tasks without the key.
+        let has = |picks: &[Pick], k: &str| picks.iter().any(|pk| pk.cell.params.contains_key(k));
+        let (kept, dropped): (Vec<Pick>, Vec<Pick>) =
+            group.into_iter().partition(|pk| keep(pk.cell));
+        if kept.is_empty() || f.keys().any(|k| has(&dropped, k) && !has(&kept, k)) {
             bail!("{name}: no task matches {}", show(f));
         }
-        roots.extend(kept.iter().map(|c| c.id.clone()));
+        for pk in kept {
+            let id = &pk.cell.id;
+            let decls = p.options(&pk.cell.family);
+            let b = options::resolve(decls, &pk.options, p.root(), host, &mut g.provenance)
+                .with_context(|| format!("task {id}"))?;
+            let Some((a, from_a)) = roots.get(id) else {
+                roots.insert(id.clone(), (b, pk.from));
+                continue;
+            };
+            let differ: Vec<&String> = a.keys().filter(|k| a[*k].value != b[*k].value).collect();
+            if !differ.is_empty() {
+                // Where each value came from: the set that pinned it, the command line (after a
+                // set, maybe), or else the route that named the task.
+                let show = |m: &BTreeMap<String, OptionValue>, route: &str| {
+                    let kv: Vec<String> = differ
+                        .iter()
+                        .map(|k| {
+                            let from = match m[*k].source.as_str() {
+                                "cli" if route.starts_with("set ") => {
+                                    format!("command line, after {route}")
+                                }
+                                "cli" => "command line".into(),
+                                s => s
+                                    .strip_prefix("set:")
+                                    .map_or(route.into(), |s| format!("set {s}")),
+                            };
+                            format!("{k}={} ({from})", m[*k].value)
+                        })
+                        .collect();
+                    kv.join(", ")
+                };
+                let hint = match from_a.starts_with("set ") != pk.from.starts_with("set ") {
+                    true => "; options given after a set reach every task in it that declares them",
+                    false => "",
+                };
+                bail!(
+                    "{id} is named twice with different options: {} and {}{hint}",
+                    show(a, from_a),
+                    show(&b, &pk.from)
+                );
+            }
+        }
     }
 
-    let is_root: BTreeSet<&str> = roots.iter().map(String::as_str).collect();
     let none = BTreeMap::new();
     let mut reached: BTreeMap<String, TaskSpec> = BTreeMap::new();
-    let mut queue = roots.clone();
+    let mut queue: Vec<String> = roots.keys().cloned().collect();
     while let Some(id) = queue.pop() {
         if reached.contains_key(&id) {
             continue;
@@ -262,15 +370,14 @@ pub fn plan(p: &Project, r: &Request, host: &Host) -> anyhow::Result<TaskGraph> 
             .cell(&id)
             .with_context(|| format!("{id:?} is not a task ID"))?
             .family;
-        // A root takes its command-line options; a prerequisite keeps its defaults.
-        let root = is_root.contains(id.as_str());
-        let given = match root {
-            true => cli.get(family.as_str()).copied().unwrap_or(&none),
-            false => &none,
+        // A root takes its options as selected; a prerequisite keeps its defaults.
+        let root = roots.get(&id);
+        let options = match root {
+            Some((o, _)) => o.clone(),
+            None => options::resolve(p.options(family), &none, p.root(), host, &mut g.provenance)
+                .with_context(|| format!("task {id}"))?,
         };
-        let options = options::resolve(p.options(family), given, p.root(), host, &mut g.provenance)
-            .with_context(|| format!("task {id}"))?;
-        let posargs = root.then_some(r.posargs.as_slice());
+        let posargs = root.is_some().then_some(r.posargs.as_slice());
         let t = p.task(&id, options, posargs, host, &mut g.provenance)?;
         for dep in &t.depends_on {
             match dep {
@@ -406,6 +513,302 @@ commands = [["{posargs}", ""]]
             help: None,
         };
         plan(&p, &r, &host(&[]))
+    }
+
+    const SETS: &str = r#"
+    [tool.zox.tasks.lint]
+    options.fix = { type = "flag" }
+    commands = [["ruff", "{opt.fix}"]]
+
+    [tool.zox.tasks.type]
+    matrix = { python = ["3.12"] }
+    commands = [["mypy"]]
+
+    [tool.zox.tasks.test]
+    matrix = { python = ["3.12", "3.13"] }
+    options.cov = { type = "flag" }
+    commands = [["pytest", "{opt.cov}", "{posargs}"]]
+
+    [tool.zox.tasks.docs]
+    default = false
+    commands = [["sphinx"]]
+
+    [tool.zox.tasks.check]
+    tasks = ["lint", "type", "test"]
+
+    [tool.zox.tasks.py]
+    tasks = ["type", "test"]
+
+    [tool.zox.tasks.fix]
+    tasks = [{ task = "lint", options = { fix = true } }]
+
+    [tool.zox.tasks.explicit]
+    tasks = [{ task = "lint", options = { fix = false } }]
+
+    [tool.zox.tasks.quick]
+    tasks = ["lint", { task = "test[python=3.13]", options = { cov = true } }, "test[python=3.12]"]
+
+    [tool.zox.tasks.win]
+    tasks = [{ task = "docs", when = { host.os = "windows" } }]
+
+    [tool.zox.tasks.all]
+    tasks = ["check", "win"]
+
+    [tool.zox.tasks.nested]
+    tasks = [{ task = "check", options = { cov = true } }]
+    "#;
+
+    /// `request` over `tokens` against SETS.
+    fn asked(tokens: &[&str]) -> anyhow::Result<Request> {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("pyproject.toml"), SETS).unwrap();
+        let toks: Vec<String> = tokens.iter().map(|s| s.to_string()).collect();
+        request(&toks, vec![], vec![], &parse(dir.path())?)
+    }
+
+    fn plan_tokens(tokens: &[&str]) -> anyhow::Result<TaskGraph> {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("pyproject.toml"), SETS).unwrap();
+        let p = parse(dir.path())?;
+        let toks: Vec<String> = tokens.iter().map(|s| s.to_string()).collect();
+        plan(&p, &request(&toks, vec![], vec![], &p)?, &host(&[]))
+    }
+
+    fn keys(g: &TaskGraph) -> Vec<&str> {
+        g.tasks.keys().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn a_set_plans_what_its_members_would() {
+        let set = plan_of(SETS, &["check"], &[], &[]).unwrap();
+        let typed = plan_of(SETS, &["lint", "type", "test"], &[], &[]).unwrap();
+        // Each plan is of its own temp dir, which only the config file's path shows.
+        let json = |g: &TaskGraph| {
+            let lines = g.to_json().unwrap();
+            let kept: Vec<&str> = lines.lines().filter(|l| !l.contains("\"file\":")).collect();
+            kept.join("\n")
+        };
+        assert_eq!(json(&set), json(&typed));
+        assert!(!set.tasks.contains_key("check"));
+        assert!(set.to_json().unwrap().contains("\"version\": 3"));
+    }
+
+    #[test]
+    fn a_set_pins_cells_and_options() {
+        let g = plan_of(SETS, &["fix"], &[], &[]).unwrap();
+        assert_eq!(opt(&g, "lint", "fix"), pair("true", "set:fix"));
+        let g = plan_of(SETS, &["quick"], &[], &[]).unwrap();
+        assert_eq!(
+            opt(&g, "test[python=3.13]", "cov"),
+            pair("true", "set:quick")
+        );
+        assert_eq!(
+            opt(&g, "test[python=3.12]", "cov"),
+            pair("false", "default")
+        );
+    }
+
+    #[test]
+    fn typed_cells_take_their_own_options() {
+        let g = plan_with(
+            SETS,
+            &[
+                ("test[python=3.13]", &[("cov", "true")][..]),
+                ("test[python=3.12]", &[][..]),
+            ],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(opt(&g, "test[python=3.13]", "cov"), pair("true", "cli"));
+        assert_eq!(
+            opt(&g, "test[python=3.12]", "cov"),
+            pair("false", "default")
+        );
+    }
+
+    #[test]
+    fn m_lets_members_without_a_match_drop_out() {
+        let g = plan_of(SETS, &["check"], &["python=3.13"], &[]).unwrap();
+        assert_eq!(keys(&g), ["lint", "test[python=3.13]"]);
+        let e = format!(
+            "{:#}",
+            plan_of(SETS, &["lint", "type", "test"], &["python=3.13"], &[]).unwrap_err()
+        );
+        assert!(e.contains("type: no task matches -m python=3.13"), "{e}");
+    }
+
+    #[test]
+    fn a_named_set_with_nothing_left_errors_and_a_nested_one_adds_nothing() {
+        let e = format!(
+            "{:#}",
+            plan_of(SETS, &["py"], &["python=3.9"], &[]).unwrap_err()
+        );
+        assert!(e.contains("py: no task matches -m python=3.9"), "{e}");
+        let e = format!("{:#}", plan_of(SETS, &["win"], &[], &[]).unwrap_err());
+        assert!(e.contains("set win has no tasks on this host"), "{e}");
+        let all = plan_of(SETS, &["all"], &[], &[]).unwrap();
+        assert_eq!(
+            keys(&all),
+            keys(&plan_of(SETS, &["check"], &[], &[]).unwrap())
+        );
+    }
+
+    #[test]
+    fn posargs_reach_every_member() {
+        let g = plan_of(SETS, &["check"], &[], &["-x"]).unwrap();
+        assert_eq!(argv(&g, "test[python=3.12]").last().unwrap(), "-x");
+        assert_eq!(g.provenance.posargs, ["-x"]);
+    }
+
+    #[test]
+    fn options_after_a_set_reach_members_that_declare_them() {
+        let g = plan_tokens(&["check", "--cov"]).unwrap();
+        assert_eq!(opt(&g, "test[python=3.12]", "cov"), pair("true", "cli"));
+        assert!(!g.tasks["lint"].options.contains_key("cov"));
+        let g = plan_tokens(&["fix", "--no-fix"]).unwrap();
+        assert_eq!(opt(&g, "lint", "fix"), pair("false", "cli"));
+        let e = format!("{:#}", asked(&["check", "--nope"]).err().unwrap());
+        assert!(
+            e.contains("no task in set check has option --nope (see `zox run check --help`)"),
+            "{e}"
+        );
+        assert_eq!(
+            asked(&["check", "--help"]).unwrap().help.as_deref(),
+            Some("check")
+        );
+    }
+
+    #[test]
+    fn nearest_option_wins_in_nested_sets() {
+        let g = plan_tokens(&["nested"]).unwrap();
+        assert_eq!(
+            opt(&g, "test[python=3.13]", "cov"),
+            pair("true", "set:nested")
+        );
+        let g = plan_tokens(&["nested", "--no-cov"]).unwrap();
+        assert_eq!(opt(&g, "test[python=3.13]", "cov"), pair("false", "cli"));
+    }
+
+    #[test]
+    fn an_option_given_after_a_set_needs_one_meaning() {
+        let both = format!(
+            "{SETS}\n[tool.zox.tasks.bench]\noptions.cov = {{ default = \"x\" }}\n\
+            commands = [[\"b\"]]\n[tool.zox.tasks.both]\ntasks = [\"test\", \"bench\"]\n\
+            [tool.zox.tasks.cond]\ntasks = [\"lint\", {{ task = \"test\", when = {{ host.os = \"windows\" }} }}]\n\
+            [tool.zox.tasks.rev]\ntasks = [\"bench\", \"test\"]\n"
+        );
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("pyproject.toml"), both).unwrap();
+        let p = parse(dir.path()).unwrap();
+        let toks = |t: &[&str]| t.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let e = format!(
+            "{:#}",
+            request(&toks(&["both", "--cov"]), vec![], vec![], &p)
+                .err()
+                .unwrap()
+        );
+        assert!(
+            e.contains("--cov means different things to test and bench"),
+            "{e}"
+        );
+        // Whichever member declares it first, and however it is spelled.
+        for t in [
+            &["rev", "--cov"][..],
+            &["rev", "--no-cov"],
+            &["rev", "--cov=x"],
+        ] {
+            let e = format!("{:#}", request(&toks(t), vec![], vec![], &p).err().unwrap());
+            assert!(
+                e.contains("--cov means different things to bench and test"),
+                "{t:?}: {e}"
+            );
+        }
+        // Which members count is decided before conditions: valid here, and reaches no task.
+        let r = request(&toks(&["cond", "--cov"]), vec![], vec![], &p).unwrap();
+        assert_eq!(keys(&plan(&p, &r, &host(&[])).unwrap()), ["lint"]);
+    }
+
+    #[test]
+    fn a_conflict_names_where_each_value_came_from() {
+        let e = format!(
+            "{:#}",
+            plan_of(SETS, &["nested", "check"], &[], &[]).unwrap_err()
+        );
+        assert!(
+            e.contains("cov=true (set nested) and cov=false (set check)"),
+            "{e}"
+        );
+        let e = format!(
+            "{:#}",
+            plan_tokens(&["check", "--cov", "check"]).unwrap_err()
+        );
+        assert!(
+            e.contains("cov=true (command line, after set check) and cov=false (set check)"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn m_in_a_set_must_match_a_task_with_its_key() {
+        // A typo must not quietly run only the tasks without the key.
+        let e = format!(
+            "{:#}",
+            plan_of(SETS, &["check"], &["python=3.1"], &[]).unwrap_err()
+        );
+        assert!(e.contains("check: no task matches -m python=3.1"), "{e}");
+    }
+
+    #[test]
+    fn two_routes_with_different_options_error() {
+        let e = format!(
+            "{:#}",
+            plan_of(SETS, &["fix", "check"], &[], &[]).unwrap_err()
+        );
+        assert!(
+            e.contains("lint is named twice with different options: fix=true (set fix) and fix=false (set check)"),
+            "{e}"
+        );
+        let e = format!(
+            "{:#}",
+            plan_with(
+                SETS,
+                &[("check", &[][..]), ("lint", &[("fix", "true")][..])],
+                &[]
+            )
+            .unwrap_err()
+        );
+        assert!(
+            e.contains("options given after a set reach every task in it that declares them"),
+            "{e}"
+        );
+        assert!(plan_of(SETS, &["check", "lint"], &[], &[]).is_ok());
+        assert!(plan_of(SETS, &["explicit", "lint"], &[], &[]).is_ok());
+    }
+
+    #[test]
+    fn a_templated_dependency_on_a_set_errors_when_planned() {
+        let toml = format!(
+            "{SETS}\n[tool.zox.tasks.rel]\noptions.suite = {{ default = \"check\" }}\n\
+            depends_on = [\"{{opt.suite}}\"]\ncommands = [[\"x\"]]\n"
+        );
+        let e = format!("{:#}", plan_of(&toml, &["rel"], &[], &[]).unwrap_err());
+        assert!(e.contains("depends on \"check\", which is a set"), "{e}");
+    }
+
+    #[test]
+    fn sets_leave_a_bare_run_alone() {
+        let bare = plan_of(SETS, &[], &[], &[]).unwrap();
+        assert_eq!(
+            keys(&bare),
+            [
+                "lint",
+                "type[python=3.12]",
+                "test[python=3.12]",
+                "test[python=3.13]"
+            ]
+        );
+        let m = plan_of(SETS, &[], &["python=3.12"], &[]).unwrap();
+        assert_eq!(keys(&m), ["lint", "type[python=3.12]", "test[python=3.12]"]);
     }
 
     fn opt(g: &TaskGraph, id: &str, name: &str) -> (String, String) {

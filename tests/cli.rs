@@ -396,7 +396,7 @@ fn single_dash_after_a_target_points_at_double_dash() {
 fn graph_json_starts_with_its_version() {
     let dir = project(SPEC_EXAMPLE);
     let out = stdout(&zox(dir.path(), &["graph", "--format", "json"]));
-    assert!(out.starts_with("{\n  \"version\": 2,\n"), "{out}");
+    assert!(out.starts_with("{\n  \"version\": 3,\n"), "{out}");
 }
 
 const COMPLETED: &str = r#"
@@ -473,4 +473,86 @@ fn tab_completes_families_options_and_matrix_values() {
     assert_eq!(stdout(&fish), "--workers\tpytest-xdist workers\n");
     // Outside a project there is nothing to offer, and no error.
     assert_eq!(completions(&std::env::temp_dir(), &["run", "te"]), [""; 0]);
+}
+
+const SETS: &str = r#"
+[tool.zox.tasks.lint]
+options.fix = { type = "flag", help = "fix what it can" }
+commands = [["ruff"]]
+
+[tool.zox.tasks.test]
+commands = [["pytest"]]
+
+[tool.zox.tasks.check]
+tasks = ["lint", "test"]
+
+[tool.zox.tasks.fix]
+tasks = [{ task = "lint", options = { fix = true } }]
+
+[tool.zox.tasks.docs]
+tasks = [{ task = "test", when = { env.ZOX_SETS_DOCS = true } }]
+"#;
+
+#[test]
+fn help_after_a_set_lists_each_members_options() {
+    let dir = project(SETS);
+    let out = stdout(&zox(dir.path(), &["run", "check", "--help"]));
+    assert!(
+        out.starts_with("lint options:\n  --[no-]fix  fix what it can\n"),
+        "{out}"
+    );
+    assert!(out.ends_with("test takes no options\n"), "{out}");
+}
+
+#[test]
+fn list_shows_sets_among_tasks() {
+    let dir = project(SETS);
+    let out = stdout(&zox(dir.path(), &["list"]));
+    let lines: Vec<&str> = out.lines().filter(|l| !l.starts_with(' ')).collect();
+    assert_eq!(
+        lines,
+        [
+            "lint (default)",
+            "test (default)",
+            "check (set): lint, test",
+            "fix (set): lint --fix",
+            "docs (set): nothing on this host"
+        ]
+    );
+    let with = Command::new(env!("CARGO_BIN_EXE_zox"))
+        .arg("list")
+        .env("ZOX_SETS_DOCS", "1")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(stdout(&with).contains("docs (set): test\n"));
+}
+
+#[test]
+fn graph_of_a_set_is_its_members_plan() {
+    let dir = project(SETS);
+    assert_eq!(
+        stdout(&zox(dir.path(), &["graph", "check"])),
+        stdout(&zox(dir.path(), &["graph", "lint", "test"]))
+    );
+}
+
+#[test]
+fn tab_completes_sets_and_their_options() {
+    let dir = project(SETS);
+    let offered = |words: &[&str]| completions(dir.path(), words);
+    assert_eq!(offered(&["ch"]), ["check"]);
+    assert_eq!(
+        offered(&["run", "check", "--"]),
+        ["--fix", "--no-fix", "--help"]
+    );
+}
+
+#[test]
+fn list_says_nothing_for_a_nested_set_with_nothing_on_this_host() {
+    let dir = project(&format!(
+        "{SETS}\n[tool.zox.tasks.wrap]\ntasks = [\"docs\"]\n"
+    ));
+    let out = stdout(&zox(dir.path(), &["list"]));
+    assert!(out.contains("wrap (set): nothing on this host\n"), "{out}");
 }

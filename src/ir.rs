@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 /// The version of `plan.json` and `zox graph --format json`, raised when their documented fields
 /// change.
-pub const PLAN_VERSION: u32 = 2;
+pub const PLAN_VERSION: u32 = 3;
 
 /// The resolved, flat execution graph produced from the TOML config.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -102,7 +102,8 @@ pub struct TaskSpec {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OptionValue {
     pub value: String,
-    /// `cli`, `env:NAME`, `file:PATH`, or `default`.
+    /// `cli`, `env:NAME`, `file:PATH`, `dev:NAME`, `set:NAME` (the set whose entry pinned it),
+    /// or `default`.
     pub source: String,
 }
 

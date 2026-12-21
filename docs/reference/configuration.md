@@ -323,6 +323,58 @@ Use an option's value with [`{opt.NAME}`](#placeholders), or test it in a
 [condition](#conditions). A bad value stops zox before anything runs, with an error that names the
 task, the option and where the value came from. Options don't change a task's ID.
 
+## Sets
+
+A set names a group of tasks, so `zox run check` runs what `zox run lint type test` would. It is
+a `[tasks.NAME]` table whose only key is `tasks`:
+
+=== "pyproject.toml"
+
+    ```toml
+    --8<-- "examples/pyproject/config-sets.toml"
+    ```
+
+=== "zox.toml"
+
+    ```toml
+    --8<-- "examples/config-sets.toml"
+    ```
+
+Each entry in `tasks` is a family, a task ID or another set, as you would type it after
+`zox run`. An entry can also be a table with `task` and, optionally:
+
+- `options`, which pins the target's [options](#options): `true` or `false` for a flag, an
+  integer for `int`, and a string otherwise. When the target is a set, they reach every task in
+  it that declares them.
+- `when` and `unless`, [conditions](#conditions) on `env` and `host` keys, which leave the entry
+  out where they don't hold: `{ task = "docs", unless = { host.os = "windows" } }`.
+
+An entry means what you'd type: `zox run fix` runs `zox run lint --fix`, and `zox run quick` runs
+`zox run lint 'test[python=3.13]'`. Every task a set reaches gets the arguments after `--`, and
+the set itself never shows up in the run, the plan or the report. Two things differ from typing
+the tasks, so that a set mixing families stays usable:
+
+- `-m` treats the set as one target. `zox run check -m python=3.13` leaves out the tasks with no
+  3.13 cell. It is an error only when no task in the set with a `python` key matches, so a typo
+  such as `-m python=3.1` stops the run rather than running only `lint`.
+- An option given after a set reaches every task in it, at any depth, that declares the option:
+  `zox run check --cov` gives `--cov` to each `test` task. It wins over a value the set pins, as
+  an outer set's pin wins over an inner one's. It must mean the same to every task that declares
+  it: the same `type` and, for a `choice`, the same `choices`.
+
+`zox run check --help` lists the options of each family in the set, and `zox list` shows the set
+with its entries. A set with nothing left on this host is an error when you name it, and adds
+nothing when another set includes it.
+
+A task reached twice must get the same option values both times, so `zox run fix check` is an
+error: `fix` runs `lint --fix`, and `check` runs `lint` without it. Spelling out a default is no
+conflict. The same holds for tasks you type: options belong to a task, not its family, so
+`zox run 'test[python=3.13]' --cov 'test[python=3.12]'` measures coverage on 3.13 only.
+
+A set can't be a prerequisite: a task in `depends_on` runs with its default options, which would
+drop the ones a set pins, so list the set's tasks there instead. A set takes no `default` key; a
+bare `zox` runs the tasks whose own `default` holds.
+
 ## Dev environment
 
 The `dev` table, `[tool.zox.dev]` in `pyproject.toml` or `[dev]` in `zox.toml`, tells `zox dev`
@@ -452,15 +504,16 @@ A family is a `[tasks.NAME]` table. Each task in it has an ID: the family name a
 is no matrix, and otherwise the family name followed by the task's matrix values, sorted by key:
 `test[django=5.2,python=3.13]`.
 
-On the command line, a family name selects every task in the family and an ID selects one task.
-Quote IDs in the shell, since `[` and `]` are special to it: `zox run 'test[python=3.13]'`.
+On the command line, a family name selects every task in the family, an ID selects one task, and
+a [set](#sets) name selects what its entries name. Quote IDs in the shell, since `[` and `]` are
+special to it: `zox run 'test[python=3.13]'`.
 
-`zox NAME` runs the command `NAME` when there is one, so a family named `run`, `init`, `add`,
-`list`, `graph`, `cache`, `dev` or `help` runs only as `zox run NAME`. A family named `dev`
-also stops `zox dev`, which says so rather than guess which one you meant.
+`zox NAME` runs the command `NAME` when there is one, so a family or set named `run`, `init`,
+`add`, `list`, `graph`, `cache`, `dev` or `help` runs only as `zox run NAME`. A family or set
+named `dev` also stops `zox dev`, which says so rather than guess which one you meant.
 
-Family names, matrix keys and matrix values can't be empty or contain `,`, `[`, `]`, `=`, `"`,
-`\` or control characters. The family name `zox-wheel` is reserved for wheel builds.
+Family and set names, matrix keys and matrix values can't be empty or contain `,`, `[`, `]`, `=`,
+`"`, `\` or control characters. The name `zox-wheel` is reserved for wheel builds.
 
 ## TOML versions
 
