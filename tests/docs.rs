@@ -743,3 +743,11 @@ fn variables_are_documented() {
         "docs/reference/files.md lacks {missing:?}"
     );
 }
+
+#[test]
+fn the_uv_extra_installs_a_uv_zox_accepts() {
+    let (x, y, z) = zox::uv::MIN_UV;
+    let floor = format!("uv = [\"uv>={x}.{y}.{z}\"]");
+    let pyproject = std::fs::read_to_string(repo().join("pyproject.toml")).unwrap();
+    assert!(pyproject.contains(&floor), "{floor}");
+}

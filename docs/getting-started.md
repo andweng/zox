@@ -14,6 +14,16 @@ uv tool install zox
 To try zox without installing it, put `uvx` in front of each `zox` command on this page:
 `uvx zox list`.
 
+Without uv, or with only PyPI to install from, install zox with pipx or pip and its `uv` extra,
+which brings uv along. zox runs the uv installed beside it:
+
+```sh
+pipx install 'zox[uv]'
+```
+
+On Windows, where pipx copies zox instead of linking to it, add `--include-deps` so that pipx puts
+uv on `PATH` too.
+
 zox comes ready to run on Linux (x86-64 and ARM64, with glibc 2.17 or later, or musl, as on
 Alpine), macOS (Intel and Apple silicon) and Windows (x64 and ARM64). Anywhere else, such as on
 a 32-bit system, uv has to build zox from source, which needs [Rust](https://rustup.rs/): with it,

@@ -213,7 +213,7 @@ Git Bash script must spell the name in upper case, as `$PROGRAMFILES`.
 
 | Variable | Effect |
 |----------|--------|
-| `ZOX_UV_BIN` | The `uv` binary to use. Without it, zox looks for `uv` on `PATH`. zox needs uv 0.8.0 or later. |
+| `ZOX_UV_BIN` | The `uv` binary to use. Without it, zox looks for `uv` beside its own executable, where `pip install 'zox[uv]'` puts it, then on `PATH`. zox needs uv 0.8.0 or later. |
 | `PATH` | Where zox looks for `uv`. |
 | `NO_COLOR` | When non-empty, zox doesn't color its output. |
 | `FORCE_COLOR` | When non-empty, zox colors its output even when it isn't a terminal. |

@@ -23,6 +23,9 @@ This page lists the changes in each release of zox, newest first.
   `zox run 'test[python=3.13]' --cov 'test[python=3.12]'` now runs, with coverage on 3.13 only.
 - `plan.json` and `zox graph --format json` are version 3: an option's `source` can be
   `"set:NAME"`, the set that pinned its value.
+- `pipx install 'zox[uv]'` or `pip install 'zox[uv]'` installs uv along with zox, for a machine
+  without it. zox now runs the uv beside its own executable before the one on `PATH`;
+  `ZOX_UV_BIN` still comes first.
 
 ## 0.3.2 (2026-12-19)
 

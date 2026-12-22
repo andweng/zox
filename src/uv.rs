@@ -70,18 +70,38 @@ pub fn parse_version(stdout: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(v)
 }
 
-/// `ZOX_UV_BIN`, else `uv` on `PATH`, as an absolute path (uv runs from the project root, not
-/// the caller's directory).
+/// `ZOX_UV_BIN`, else the `uv` beside zox's own executable (where `pip install 'zox[uv]'` puts
+/// it), else `uv` on `PATH`, as an absolute path (uv runs from the project root, not the
+/// caller's directory).
 pub fn bin() -> anyhow::Result<PathBuf> {
-    let bin = std::env::var_os("ZOX_UV_BIN").map_or_else(|| "uv".into(), PathBuf::from);
+    let named = std::env::var_os("ZOX_UV_BIN");
+    if named.is_none()
+        && let Some(uv) = beside_zox()
+    {
+        return Ok(uv);
+    }
+    let bin = named.map_or_else(|| "uv".into(), PathBuf::from);
     let cwd = std::env::current_dir()?;
     let path = std::env::var_os("PATH");
     which(&bin, path.as_deref(), &cwd).with_context(|| {
         format!(
-            "uv not found ({}; set ZOX_UV_BIN or add it to PATH); install it from {INSTALL_URL}",
+            "uv not found ({}; set ZOX_UV_BIN or add it to PATH); install it from {INSTALL_URL} \
+             or with `pip install 'zox[uv]'`",
             bin.display()
         )
     })
+}
+
+/// The `uv` in the directory of zox's own executable, through any link to it, as pipx and
+/// `uv tool` make.
+fn beside_zox() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    // Windows would give a `\\?\` path, and its pipx copies zox rather than linking it.
+    #[cfg(unix)]
+    let exe = exe.canonicalize().ok()?;
+    let dir = exe.parent()?;
+    let path = std::env::join_paths([dir]).ok()?;
+    which(Path::new("uv"), Some(&path), dir)
 }
 
 /// `bin()`, checked against `MIN_UV`; `None` if cancelled first.
