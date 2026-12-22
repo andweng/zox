@@ -25,6 +25,10 @@ classifiers = [
   "Topic :: Software Development :: Testing",
 ]
 
+[project.optional-dependencies]
+# `pip install 'zox[uv]'` puts uv beside zox, where zox looks for it before PATH.
+uv = ["uv>=0.8.0"]
+
 [project.urls]
 Homepage = "https://zox.sh/"
 Documentation = "https://zox.sh/"

@@ -1401,6 +1401,7 @@ fn host_task_with_python_prerequisite_needs_uv() {
     assert_eq!(o.status.code(), Some(2));
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains("uv not found"), "{err}");
+    assert!(err.contains("pip install 'zox[uv]'"), "{err}");
     // The run stopped before its plan: it leaves no run directory behind.
     let logs = dir.path().join(".zox/logs");
     assert!(
@@ -1408,6 +1409,35 @@ fn host_task_with_python_prerequisite_needs_uv() {
         "{:?}",
         dirs_in(&logs)
     );
+}
+
+#[cfg(unix)] // Fakes uv with a shell script.
+#[test]
+fn zox_runs_the_uv_beside_it_before_the_one_on_path() {
+    // `pip install 'zox[uv]'` puts uv in zox's own bin directory; pipx and `uv tool` link zox
+    // from elsewhere. A uv too old to use stops the run with an error that names the one it ran.
+    let env = TempDir::new().unwrap();
+    let bin = env.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let zox = bin.join("zox");
+    std::fs::copy(env!("CARGO_BIN_EXE_zox"), &zox).unwrap();
+    let uv = bin.join("uv");
+    std::fs::write(&uv, "#!/bin/sh\necho 'uv 0.7.0'\n").unwrap();
+    std::fs::set_permissions(&uv, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let link = env.path().join("zox-link");
+    std::os::unix::fs::symlink(&zox, &link).unwrap();
+    let dir = common::lone("[tasks.py]\ncommands = [[\"python\", \"-c\", \"pass\"]]\n");
+    let shown = format!("uv 0.7.0 ({})", uv.canonicalize().unwrap().display());
+    for exe in [&zox, &link] {
+        let run = |c: &mut Command| c.args(["run", "py"]).current_dir(dir.path()).output();
+        let o = run(command(exe).env_remove("ZOX_UV_BIN")).unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(err.contains(&shown), "{exe:?}: {err}");
+        // ZOX_UV_BIN still wins.
+        let o = run(command(exe).env("ZOX_UV_BIN", "zox-test-no-such-uv")).unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(err.contains("uv not found"), "{exe:?}: {err}");
+    }
 }
 
 #[test]
