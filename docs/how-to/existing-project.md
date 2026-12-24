@@ -48,6 +48,9 @@ zox run test -- -x
 
 `zox init` won't touch a project that already configures zox. To add to one, use `zox add`.
 
+To run the same tasks on every pull request, `zox ci github` or `zox ci gitlab` writes the pipeline:
+see [Run in CI](ci.md).
+
 ## Why each task looks the way it does
 
 - **The tools.** `zox init` knows ruff (`lint`), mypy, pyright and ty (`type`, the first it
