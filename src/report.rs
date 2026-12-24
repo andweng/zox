@@ -472,6 +472,18 @@ E   assert 0
     }
 
     #[test]
+    fn a_line_cut_by_the_read_is_never_shown() {
+        // Without its colors all of this fits, so only the read's own cut can lose anything: it
+        // starts 1 MiB from the end, between `hunter2` and `secret`.
+        let colors = "\x1b[0m".repeat((READ as usize - "secret\n".len() - "last\n".len()) / 4);
+        let log = format!("hunter2secret\n{colors}last\n");
+        assert_eq!(log.len() - "hunter2".len(), READ as usize);
+        let md = failed(&log);
+        assert!(md.contains("```text\nlast\n```"), "{md}");
+        assert!(!md.contains("secret"), "{md}");
+    }
+
+    #[test]
     fn only_colors_and_the_escape_itself_are_removed() {
         for (line, want) in [
             ("\x1b[1;31mred\x1b[0m!", "red!"),

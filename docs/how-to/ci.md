@@ -114,7 +114,8 @@ task's log, folded away:
   is cancelled or times out, GitHub signals only the step's shell, and `exec` puts zox in its place.
 - GitHub masks your secrets in the table as it does in the log. If a step hides zox's output, as
   `uvx zox > out.txt` does, the end of a failed task's log still shows on the run's page.
-- `GITHUB_STEP_SUMMARY= uvx zox` runs zox without the table.
+- To run zox without the table, empty the variable that asks for it, ahead of `exec`:
+  `GITHUB_STEP_SUMMARY= exec uvx zox`.
 
 ### On GitLab
 
