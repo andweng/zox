@@ -193,6 +193,80 @@ fn a_report_that_cannot_be_written_only_warns() {
     assert_eq!(outcome(&report(dir.path()), "squat"), "passed");
 }
 
+/// `zox ARGS` in `dir`, with GitHub's summary file at `summary`.
+fn on_github(dir: &Path, summary: &str, args: &[&str]) -> Output {
+    command(env!("CARGO_BIN_EXE_zox"))
+        .args(args)
+        .env("GITHUB_STEP_SUMMARY", summary)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+const BAD: &str = "[tasks.bad]\nruntime = \"host\"\ncommands = [[\"git\", \"no-such-command\"]]\n";
+
+#[test]
+fn github_gets_a_table() {
+    let dir = common::lone(BAD);
+    for runs in 1..=2 {
+        let o = on_github(dir.path(), "summary.md", &["run", "bad"]);
+        assert_eq!(code(&o), Some(1));
+        let md = std::fs::read_to_string(dir.path().join("summary.md")).unwrap();
+        assert_eq!(md.matches("### ✗ zox: 1 failed (").count(), runs, "{md}");
+        assert!(md.contains("| `bad` | ✗ failed (exit 1) |"), "{md}");
+        assert!(
+            md.contains("'no-such-command' is not a git command"),
+            "{md}"
+        );
+    }
+}
+
+#[test]
+fn an_empty_step_summary_turns_the_table_off() {
+    let dir = common::lone(HOST);
+    let o = on_github(dir.path(), "", &["run", "v"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!((code(&o), &*err), (Some(0), ""));
+}
+
+#[test]
+fn a_table_that_cannot_be_written_only_warns() {
+    let dir = common::lone(HOST);
+    let o = on_github(dir.path(), "no-such-dir/summary.md", &["run", "v"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(code(&o), Some(0), "{err}");
+    assert_eq!(
+        err.matches("zox: warning: cannot write").count(),
+        1,
+        "{err}"
+    );
+}
+
+#[cfg(unix)] // Windows can't delete a file zox holds open.
+#[test]
+fn a_task_that_deletes_its_logs_still_gets_its_row() {
+    let dir = common::lone(
+        "[tasks.wipe]\nruntime = \"host\"\n\
+         commands = [[\"sh\", \"-c\", \"rm -f .zox/logs/*/*.log; exit 3\"]]\n",
+    );
+    let o = on_github(dir.path(), "summary.md", &["run", "wipe"]);
+    assert_eq!(code(&o), Some(1));
+    let md = std::fs::read_to_string(dir.path().join("summary.md")).unwrap();
+    assert!(md.contains("| `wipe` | ✗ failed (exit 3) |"), "{md}");
+    assert!(md.contains("`wipe`: its log can't be read."), "{md}");
+}
+
+#[test]
+fn a_task_sees_the_step_summary() {
+    let dir = project(
+        "[tool.zox.tasks.show]\npackage = \"none\"\ncommands = [[\"python\", \"-c\", \
+         \"import os; print('at ' + os.environ['GITHUB_STEP_SUMMARY'])\"]]\n",
+    );
+    let o = on_github(dir.path(), "summary.md", &["run", "show"]);
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("at summary.md"), "{out}");
+}
+
 #[test]
 fn failure_blocks_dependents_exit_1() {
     let dir = project(
@@ -396,6 +470,7 @@ const SLEEPER: &str = "[tool.zox.tasks.sleeper]\ncommands = [[\"python\", \"-c\"
 fn start_sleeper(dir: &TempDir) -> (std::process::Child, i32) {
     let mut child = command(env!("CARGO_BIN_EXE_zox"))
         .args(["run", "sleeper"])
+        .env("GITHUB_STEP_SUMMARY", "summary.md")
         .current_dir(dir.path())
         .stdout(Stdio::null())
         .spawn()
@@ -437,6 +512,8 @@ fn cancels_and_kills_group(signal: i32) {
     assert_eq!(outcome(&report(dir.path()), "sleeper"), "cancelled");
     let xml = junit(dir.path());
     assert!(xml.contains("<skipped message=\"cancelled\">"), "{xml}");
+    let md = std::fs::read_to_string(dir.path().join("summary.md")).unwrap();
+    assert!(md.contains("\nStopped by SIG"), "{md}");
     assert!(!kill(pid, 0), "sleeper {pid} survived");
 }
 

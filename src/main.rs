@@ -237,6 +237,9 @@ fn run_tasks(args: &RunArgs, posargs: Vec<String>) -> anyhow::Result<ExitCode> {
         live: !args.verbose && !interactive && term::usable(),
         tail: args.tail,
         cache: zox::cache::entry(&zox::cache::base()?, &root)?,
+        step_summary: std::env::var_os("GITHUB_STEP_SUMMARY")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from),
     };
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

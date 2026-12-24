@@ -32,6 +32,8 @@ pub struct RunOpts {
     pub tail: usize,
     /// The project's cache entry (`cache::entry`), which holds its envs, temp dirs and wheels.
     pub cache: PathBuf,
+    /// Where a GitHub job wants the run's table (`report::table`).
+    pub step_summary: Option<PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -893,6 +895,11 @@ async fn execute(
     let xml = logs.join("junit.xml");
     if let Err(e) = std::fs::write(&xml, report::junit(&summary)) {
         warnings.push(format!("cannot write {}: {e}", xml.display()));
+    }
+    if let Some(file) = &o.step_summary
+        && let Err(e) = report::append(file, &report::table(&summary, &report))
+    {
+        warnings.push(format!("{e:#}"));
     }
     // Let the terminal catch up. After a cancellation, a stdout nobody reads holds the exit for
     // at most DRAIN; another stop signal ends the wait either way. The writer may then be stuck

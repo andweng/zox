@@ -236,6 +236,7 @@ Git Bash script must spell the name in upper case, as `$PROGRAMFILES`.
 | `CLICOLOR_FORCE` | When non-empty and not `0`, the same as `FORCE_COLOR`. |
 | `TERM` | When unset, empty or `dumb`, zox prints plain lines instead of a live display. |
 | `CI` | When non-empty, zox prints plain lines instead of a live display. |
+| `GITHUB_STEP_SUMMARY` | On GitHub Actions, the file that holds the step's part of the run's page. When non-empty, `zox run` adds a table of the run to it, with the end of each failed task's log. `GITHUB_STEP_SUMMARY= uvx zox` turns the table off. |
 | `ZOX_CACHE_DIR` | Where zox keeps what it builds; a relative path counts from the directory zox runs in. See [The cache directory](#the-cache-directory). |
 | `XDG_CACHE_HOME` | When `ZOX_CACHE_DIR` is unset and this is an absolute path, zox's cache directory is `$XDG_CACHE_HOME/zox`. |
 | `HOME` | When neither is set, zox's cache directory is `$HOME/.cache/zox`. |
