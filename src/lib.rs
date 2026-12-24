@@ -11,6 +11,7 @@ pub mod ir;
 pub mod options;
 pub mod output;
 pub mod proc;
+pub mod report;
 pub mod scaffold;
 pub mod sched;
 pub mod select;

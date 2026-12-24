@@ -1,6 +1,6 @@
 //! `zox run`: dispatches the plan through the scheduler, provisions each task's
 //! venv under the provisioning lock, runs its commands in the command environment, and writes one log
-//! per node plus a JSON report.
+//! per node plus the run's reports.
 
 use crate::ir::{
     BuildNode, CommandSpec, PackageMode, Runtime, TaskGraph, TaskSpec, slug, topo_order,
@@ -11,7 +11,7 @@ use crate::sched::{Outcome, RunStop, Scheduler};
 use crate::sys::{self, CtrlZ, Signals, StopCause};
 use crate::tui::{Finish, Recap, Summary};
 use crate::uv::{self, Uv};
-use crate::{template, term};
+use crate::{report, template, term};
 use anyhow::Context;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -887,6 +887,13 @@ async fn execute(
         seconds: report.seconds,
         report: as_shown(&file, root, &cwd),
     };
+    // Before the wait below, which a CI host's kill may cut short. A warning waits until the live
+    // display has given the terminal back.
+    let mut warnings = vec![];
+    let xml = logs.join("junit.xml");
+    if let Err(e) = std::fs::write(&xml, report::junit(&summary)) {
+        warnings.push(format!("cannot write {}: {e}", xml.display()));
+    }
     // Let the terminal catch up. After a cancellation, a stdout nobody reads holds the exit for
     // at most DRAIN; another stop signal ends the wait either way. The writer may then be stuck
     // on stdout, so the terminal's settings come back without it.
@@ -905,6 +912,9 @@ async fn execute(
             report.signal.get_or_insert(sig);
             term::restore();
         }
+    }
+    for w in warnings {
+        eprintln!("zox: warning: {w}");
     }
     // Every consumer of this run's wheels has installed them by now. A run killed before this
     // line leaves its wheel dir to a later run's prune. Failing to clean up changes no task's

@@ -154,6 +154,45 @@ fn run_passes_and_writes_report() {
     );
 }
 
+/// The only run's `junit.xml`.
+fn junit(dir: &Path) -> String {
+    let logs = dir.join(".zox/logs");
+    let runs = dirs_in(&logs);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    std::fs::read_to_string(logs.join(&runs[0]).join("junit.xml")).unwrap()
+}
+
+#[test]
+fn every_run_writes_junit_beside_its_report() {
+    let dir = common::lone(
+        "[tasks.good]\nruntime = \"host\"\ncommands = [[\"git\", \"--version\"]]\n\
+         [tasks.bad]\nruntime = \"host\"\ncommands = [[\"git\", \"no-such-command\"]]\n",
+    );
+    let o = zox(dir.path(), &["run", "good", "bad"]);
+    assert_eq!(code(&o), Some(1));
+    let xml = junit(dir.path());
+    assert!(xml.contains("tests=\"2\" failures=\"1\""), "{xml}");
+    assert!(xml.contains("name=\"bad\""), "{xml}");
+}
+
+#[test]
+fn a_report_that_cannot_be_written_only_warns() {
+    let dir = project(
+        "[tool.zox.tasks.squat]\npackage = \"none\"\ncommands = [[\"python\", \"-c\", \
+         \"import glob, os; os.mkdir(glob.glob('.zox/logs/*')[0] + '/junit.xml')\"]]\n",
+    );
+    let o = zox(dir.path(), &["run", "squat"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(code(&o), Some(0), "{err}");
+    assert_eq!(
+        err.matches("zox: warning: cannot write").count(),
+        1,
+        "{err}"
+    );
+    assert!(err.contains("junit.xml"), "{err}");
+    assert_eq!(outcome(&report(dir.path()), "squat"), "passed");
+}
+
 #[test]
 fn failure_blocks_dependents_exit_1() {
     let dir = project(
@@ -396,6 +435,8 @@ fn cancels_and_kills_group(signal: i32) {
     // zox ends by the signal that stopped it, after writing its report.
     assert_eq!(wait(&mut child, limit).signal(), Some(signal));
     assert_eq!(outcome(&report(dir.path()), "sleeper"), "cancelled");
+    let xml = junit(dir.path());
+    assert!(xml.contains("<skipped message=\"cancelled\">"), "{xml}");
     assert!(!kill(pid, 0), "sleeper {pid} survived");
 }
 
