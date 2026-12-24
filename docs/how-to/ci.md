@@ -18,13 +18,14 @@ jobs:
       FORCE_COLOR: "1"
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uvx zox
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: zox-report
           path: .zox/logs/*/report.json
+          include-hidden-files: true
 ```
 
 There's no step to install Python: uv installs each version your tasks ask for.
@@ -71,7 +72,7 @@ those tools in the job, at versions you pin, so an update to the runner's image 
 On GitHub, pin Node with its setup action:
 
 ```yaml
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
       - uses: actions/setup-node@v7
         with:
           node-version: "26.15.1"
@@ -158,7 +159,8 @@ zox --fail-fast
 
 Each run writes `report.json` into a directory of its own under `.zox/logs/`, with every task's
 outcome, exit code, timings and log path. Upload it with a glob, `.zox/logs/*/report.json`, since
-the directory's name changes with every run. Add `if: always()` to GitHub's upload step, or
+the directory's name changes with every run. GitHub's upload action skips hidden directories such
+as `.zox` unless you set `include-hidden-files: true`. Add `if: always()` to GitHub's upload step, or
 `when: always` to GitLab's `artifacts`, so the report is kept when zox fails too. [Files and environment variables](../reference/files.md#reportjson) describes
 every field.
 
