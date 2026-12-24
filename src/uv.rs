@@ -1034,6 +1034,7 @@ build-backend = "hatchling.build"
             log: Arc::new(Mutex::new(log)),
             printer: Arc::new(Printer::new(&["t".into()], false)),
             log_error: Default::default(),
+            whole_from: Default::default(),
         }
     }
 

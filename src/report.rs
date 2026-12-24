@@ -139,7 +139,7 @@ pub fn table(s: &Summary, r: &Report) -> String {
     let failed = || r.tasks.iter().filter(|t| t.outcome == Outcome::Failed);
     for t in failed().take(FAILURES) {
         let id = span(&t.id);
-        out += &match end_of_log(&t.log) {
+        out += &match end_of_log(&t.log, t.whole_from) {
             Err(_) => format!("\n{id}: its log can't be read.\n"),
             Ok(lines) if lines.is_empty() => {
                 format!("\n{id}: its log has no lines short enough to show here.\n")
@@ -183,18 +183,20 @@ pub fn append(file: &Path, md: &str) -> anyhow::Result<()> {
 }
 
 /// The last lines of `log`, without colors: at most `LINES` of them and `BYTES` bytes. GitHub
-/// masks secrets in the summary, but would miss a piece of one, so no line is ever cut.
-fn end_of_log(log: &Path) -> anyhow::Result<Vec<String>> {
+/// masks secrets in the summary, but would miss a piece of one, so no line is ever cut, and those
+/// before `whole_from`, where the log itself holds a piece of a line, are left out.
+fn end_of_log(log: &Path, whole_from: u64) -> anyhow::Result<Vec<String>> {
     let mut file = std::fs::File::open(log)?;
-    let from = file.metadata()?.len().saturating_sub(READ);
+    let tail = file.metadata()?.len().saturating_sub(READ);
+    let from = tail.max(whole_from);
     file.seek(SeekFrom::Start(from))?;
     let mut bytes = vec![];
     file.take(READ).read_to_end(&mut bytes)?;
     let text = String::from_utf8_lossy(&bytes);
     // Reading from the middle, the first line may be a piece of one.
-    let whole = match from {
-        0 => &text[..],
-        _ => text.split_once('\n').map_or("", |(_, rest)| rest),
+    let whole = match from == whole_from {
+        true => &text[..],
+        false => text.split_once('\n').map_or("", |(_, rest)| rest),
     };
     let (mut out, mut size) = (vec![], 0);
     for line in whole.split_terminator('\n').rev().take(LINES) {
@@ -332,6 +334,7 @@ mod tests {
                 log,
                 blocked_by: None,
                 log_error: None,
+                whole_from: 0,
             }
         });
         let r = Report {

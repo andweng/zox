@@ -221,6 +221,31 @@ fn github_gets_a_table() {
     }
 }
 
+/// GitHub masks the summary a line at a time, so it would miss a secret whose line zox split.
+#[test]
+fn the_table_leaves_out_a_line_the_log_splits() {
+    let dir = project(
+        r#"[tool.zox.tasks.t]
+package = "none"
+commands = [["python", "-c", """
+import sys, time
+print('x' * 65530 + 'hunter2secret', end='', flush=True)
+time.sleep(0.3)
+print('between', file=sys.stderr, flush=True)
+time.sleep(0.3)
+print(' tail', flush=True)
+print('last')
+sys.exit(1)
+"""]]
+"#,
+    );
+    let o = on_github(dir.path(), "summary.md", &["run", "t"]);
+    assert_eq!(code(&o), Some(1));
+    let md = std::fs::read_to_string(dir.path().join("summary.md")).unwrap();
+    assert!(md.contains("```text\nlast\n"), "{md}");
+    assert!(!md.contains("secret"), "{md}");
+}
+
 #[test]
 fn an_empty_step_summary_turns_the_table_off() {
     let dir = common::lone(HOST);

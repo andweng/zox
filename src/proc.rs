@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
@@ -57,6 +58,8 @@ pub struct Sink {
     pub printer: Arc<Printer>,
     /// The first failed write to the log: the log no longer holds the task's whole output.
     pub log_error: Arc<OnceLock<String>>,
+    /// Where the log's last piece of a line ends: past it, every line is whole.
+    pub whole_from: Arc<AtomicU64>,
 }
 
 impl Sink {
@@ -65,20 +68,31 @@ impl Sink {
     /// printer gets the lines in the log's order, under its lock, so it can tell where each
     /// lies in the log.
     pub fn line(&self, text: &str) {
-        self.write(text, false);
+        self.write(text, false, false);
+    }
+
+    /// `line`, for a piece of a longer line.
+    fn piece(&self, text: &str) {
+        self.write(text, false, true);
     }
 
     /// The command line that starts a section: `$ ` and `argv` as a shell would take it.
     pub fn command(&self, argv: &[String]) {
-        self.write(&command_line(argv), true);
+        self.write(&command_line(argv), true, false);
     }
 
-    fn write(&self, text: &str, command: bool) {
+    fn write(&self, text: &str, command: bool, piece: bool) {
         let mut log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
         // One write per line: `writeln!` would make two, and a failure between them would leave
         // the line without its newline.
         let line = [text, "\n"].concat();
-        if let Err(e) = log.write_all(line.as_bytes())
+        let written = log.write_all(line.as_bytes());
+        // A failed write may have left a piece, too.
+        if piece || written.is_err() {
+            let end = log.stream_position().unwrap_or(u64::MAX);
+            self.whole_from.store(end, Relaxed);
+        }
+        if let Err(e) = written
             && self.log_error.set(e.to_string()).is_ok()
         {
             self.printer.log_failed(&self.id, &e.to_string());
@@ -252,10 +266,12 @@ fn incomplete_utf8_tail(buf: &[u8]) -> usize {
 async fn pump(stream: Option<impl AsyncRead + Unpin>, sink: &Sink, buf: &mut Vec<u8>) {
     let Some(stream) = stream else { return };
     let mut reader = BufReader::new(stream);
+    let mut split = false;
     loop {
         match (&mut reader).take(MAX_LINE).read_until(b'\n', buf).await {
             Ok(0) | Err(_) => break,
-            Ok(_) => {
+            Ok(n) => {
+                let more = n as u64 == MAX_LINE && buf.last() != Some(&b'\n');
                 let keep = if buf.last() == Some(&b'\n') {
                     buf.pop();
                     if buf.last() == Some(&b'\r') {
@@ -266,7 +282,12 @@ async fn pump(stream: Option<impl AsyncRead + Unpin>, sink: &Sink, buf: &mut Vec
                     incomplete_utf8_tail(buf)
                 };
                 let cut = buf.len() - keep;
-                sink.line(&String::from_utf8_lossy(&buf[..cut]));
+                let text = String::from_utf8_lossy(&buf[..cut]);
+                match more || split {
+                    true => sink.piece(&text),
+                    false => sink.line(&text),
+                }
+                split = more;
                 buf.drain(..cut);
             }
         }
@@ -274,9 +295,10 @@ async fn pump(stream: Option<impl AsyncRead + Unpin>, sink: &Sink, buf: &mut Vec
     flush(sink, buf);
 }
 
+/// Writes what `pump` read of a line it did not see the end of.
 fn flush(sink: &Sink, buf: &mut Vec<u8>) {
     if !buf.is_empty() {
-        sink.line(&String::from_utf8_lossy(buf));
+        sink.piece(&String::from_utf8_lossy(buf));
         buf.clear();
     }
 }
@@ -423,6 +445,7 @@ mod tests {
             log: Arc::new(Mutex::new(log)),
             printer: Arc::new(Printer::new(&["t".into()], false)),
             log_error: Default::default(),
+            whole_from: Default::default(),
         }
     }
 

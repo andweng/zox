@@ -58,6 +58,9 @@ pub struct TaskReport {
     pub blocked_by: Option<String>,
     /// Why the task's log is incomplete: its first failed write.
     pub log_error: Option<String>,
+    /// `Sink::whole_from`.
+    #[serde(skip)]
+    pub whole_from: u64,
 }
 
 /// A stop signal that ended the run before anything ran: `main` ends by it.
@@ -674,6 +677,7 @@ async fn execute(
             log: Arc::new(Mutex::new(file)),
             printer: printer.clone(),
             log_error: Default::default(),
+            whole_from: Default::default(),
         };
         sinks.insert(id.clone(), sink);
     }
@@ -856,6 +860,9 @@ async fn execute(
                 log: log_of(id),
                 blocked_by: sched.blocked_by(id).map(str::to_string),
                 log_error: sinks[id].log_error(),
+                whole_from: sinks[id]
+                    .whole_from
+                    .load(std::sync::atomic::Ordering::Relaxed),
             }
         })
         .collect();

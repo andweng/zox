@@ -58,8 +58,10 @@ if they have some to run for merge requests.
 ## Tools for host tasks
 
 uv installs every Python your tasks ask for, but nothing a [host task](host-tasks.md) runs. `zox ci`
-names the programs your host tasks start in a comment, where the lines that install them go. Pin
-each to a version, so an update to the runner's image can't change it.
+names the programs your host tasks start in a comment, where the lines that install them go. It
+goes by the tasks the job will run, on Linux with `CI` set, which may not be the ones a bare `zox`
+runs on your machine. Pin each program to a version, so an update to the runner's image can't change
+it.
 
 On GitHub, a setup action installs Node, before the step that runs zox:
 
@@ -114,6 +116,8 @@ task's log, folded away:
   is cancelled or times out, GitHub signals only the step's shell, and `exec` puts zox in its place.
 - GitHub masks your secrets in the table as it does in the log. If a step hides zox's output, as
   `uvx zox > out.txt` does, the end of a failed task's log still shows on the run's page.
+- zox splits a line longer than 64 KiB, in the job's log too, and GitHub can't mask a secret that the
+  split falls in. On the run's page, a task's log starts below the last such line.
 - To run zox without the table, empty the variable that asks for it, ahead of `exec`:
   `GITHUB_STEP_SUMMARY= exec uvx zox`.
 

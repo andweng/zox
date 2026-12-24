@@ -164,6 +164,52 @@ fn host_tools_are_named() {
     );
 }
 
+/// The default tasks are the ones the job will run: on Linux with `CI` set, wherever this runs.
+#[test]
+fn the_plan_is_the_jobs() {
+    let task = |name: &str, when: &str| {
+        format!(
+            "[tasks.{name}]\nruntime = \"host\"\ndefault = {{ {when} }}\n\
+             commands = [[\"{name}-tool\"]]\n"
+        )
+    };
+    let ci = |toml: &str, host: &str| {
+        let dir = common::lone(toml);
+        let o = command(env!("CARGO_BIN_EXE_zox"))
+            .args(["ci", host])
+            .env_remove("CI")
+            .env_remove("GITHUB_ACTIONS")
+            .env_remove("GITLAB_CI")
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        (o, dir)
+    };
+    let all = [
+        task("ci", "env.CI = true"),
+        task("local", "env.CI = false"),
+        task("github", "env.GITHUB_ACTIONS = \"true\""),
+        task("gitlab", "env.GITLAB_CI = \"true\""),
+        task("linux", "host.os = \"linux\""),
+        task("mac", "host.os = \"macos\""),
+    ]
+    .concat();
+    for host in ["github", "gitlab"] {
+        let (o, _dir) = ci(&all, host);
+        assert_eq!(code(&o), Some(0), "{}", stderr(&o));
+        let says = format!("Your host tasks run ci-tool, {host}-tool and linux-tool;");
+        assert!(stdout(&o).contains(&says), "{}", stdout(&o));
+    }
+    let (o, dir) = ci(&task("mac", "host.os = \"macos\""), "github");
+    assert_eq!(code(&o), Some(2));
+    assert!(
+        stderr(&o).contains("on Linux with `CI` set: no task has default = true"),
+        "{}",
+        stderr(&o)
+    );
+    assert!(!dir.path().join(".github").exists());
+}
+
 #[test]
 fn an_existing_workflow_is_left_alone() {
     let dir = common::lone(PLAIN);

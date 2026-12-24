@@ -1,6 +1,7 @@
 //! `zox ci`: a pipeline for GitHub Actions or GitLab CI/CD that runs the project's default tasks.
 
 use crate::cli::CiHost;
+use crate::cond::Host;
 use crate::ir::{Runtime, TaskGraph};
 use crate::scaffold::{LOCK_NOTE, and, near};
 use anyhow::{Context, bail};
@@ -107,6 +108,22 @@ pub fn host_tools(g: &TaskGraph) -> Vec<String> {
     out
 }
 
+/// The machine the pipeline's job runs on, for the plan: this one's variables stay, since the job
+/// may be given them too.
+fn job(host: CiHost) -> Host {
+    let own = match host {
+        CiHost::Github => "GITHUB_ACTIONS",
+        CiHost::Gitlab => "GITLAB_CI",
+    };
+    let mut env = Host::current().env;
+    env.extend(["CI", own].map(|k| (k.to_string(), "true".into())));
+    Host {
+        env,
+        os: "linux".into(),
+        arch: "x86_64".into(),
+    }
+}
+
 /// `zox ci HOST`: checks that the default tasks plan, then writes the host's file at the
 /// project's root. It never replaces one: GitHub's is an error, and a GitLab pipeline, which has
 /// to be one file, gets the job printed.
@@ -114,7 +131,8 @@ pub fn main(cwd: &Path, host: CiHost) -> anyhow::Result<ExitCode> {
     let root = crate::config::find_root(cwd)?;
     let p = crate::config::parse(&root)?;
     let r = crate::select::request(&[], vec![], vec![], &p)?;
-    let g = crate::select::plan(&p, &r, &crate::cond::Host::current())?;
+    let g = crate::select::plan(&p, &r, &job(host))
+        .context("cannot plan the job, which runs on Linux with `CI` set")?;
     crate::config::require_pyproject(&g, &root)?;
     let repo = root.ancestors().find(|d| d.join(".git").exists());
     if let Some(repo) = repo.filter(|d| *d != root) {

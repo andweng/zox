@@ -684,6 +684,7 @@ fn file_formats_are_documented() {
         log: "x.log".into(),
         blocked_by: Some("lint".into()),
         log_error: Some("disk full".into()),
+        whole_from: 0,
     };
     let mut report = BTreeSet::new();
     for stop in [
