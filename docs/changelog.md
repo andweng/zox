@@ -2,6 +2,19 @@
 
 This page lists the changes in each release of zox, newest first.
 
+## 0.5.0 (unreleased)
+
+- On GitHub Actions, `zox run` adds a table of its tasks to the run's page, with the end of each
+  failed task's log. It needs no setup, so a workflow that runs zox already gets it. GitHub masks
+  your secrets there too, but output a step hides from its log, as `uvx zox > out.txt` does, can
+  show in it. `GITHUB_STEP_SUMMARY= uvx zox` turns it off.
+- Every run writes `junit.xml` beside `report.json`, with a test case for each task, which GitLab
+  shows in merge requests and in a pipeline's Tests tab.
+- `zox ci github` and `zox ci gitlab` write a pipeline that runs your default tasks. If you already
+  have a `.gitlab-ci.yml`, zox prints the job to add to it. [Run in CI](how-to/ci.md) describes both
+  files and the reports.
+- A task or set named `ci` now runs only as `zox run ci`, as `init` and `add` do.
+
 ## 0.4.0 (2026-12-22)
 
 - `zox init` writes tasks for the tools already in your dependency groups: `lint` for ruff, `type`

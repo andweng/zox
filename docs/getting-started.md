@@ -271,7 +271,8 @@ zox run test -m python=3.12 -- -k main
 - [Coming from tox](how-to/from-tox.md) and [Coming from nox](how-to/from-nox.md) map what you
   know to zox, and move a real config across.
 - [Test across Python and dependency versions](how-to/versions.md) and
-  [Run in CI](how-to/ci.md) take this project further.
+  [Run in CI](how-to/ci.md) take this project further; `zox ci github` or `zox ci gitlab` writes
+  the pipeline.
 - [Concepts](concepts.md) explains how zox plans, schedules and stops a run.
 - [Why zox](why.md) compares zox with tox and nox, with measurements.
 - [Configuration](reference/configuration.md) describes every key a task can have.

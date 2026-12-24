@@ -278,7 +278,9 @@ def write_if_changed(path: Path, text: str) -> bool:
 
 
 def environment(base: Path) -> dict[str, str]:
-    drop = {"CI", "GITHUB_ACTIONS", "NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE"}
+    # Without GITHUB_STEP_SUMMARY, or the demos that fail on purpose would show on the job's page.
+    drop = {"CI", "GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"}
+    drop |= {"NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE"}
     env = {k: v for k, v in os.environ.items() if k not in drop and not k.startswith("ZOX_")}
     env |= {"NO_COLOR": "1", "TERM": "xterm-256color", "COLUMNS": str(WIDTH)}
     # zox's cache in the scratch directory, not the user's: it goes when the capture ends.

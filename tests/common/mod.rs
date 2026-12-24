@@ -7,7 +7,8 @@ use std::process::Command;
 use tempfile::TempDir;
 
 /// `program`, inheriting no variable that changes the colors of `zox` or its tools, so a test
-/// sees the same output under any caller's environment.
+/// sees the same output under any caller's environment, nor the summary file of a GitHub job, so
+/// the tests' runs add no tables to it.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     let mut c = Command::new(program);
     for v in [
@@ -16,6 +17,7 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
         "CLICOLOR_FORCE",
         "PY_COLORS",
         "COLUMNS",
+        "GITHUB_STEP_SUMMARY",
     ] {
         c.env_remove(v);
     }

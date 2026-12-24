@@ -1,6 +1,6 @@
 # Files and environment variables
 
-This page describes what zox writes to disk, the two JSON files you can build on, the
+This page describes what zox writes to disk, the report files you can build on, the
 environment variables zox reads and sets, and its exit codes.
 
 ## The .zox directory
@@ -18,6 +18,7 @@ recreates what it needs, and the next `zox dev` asks its questions again.
 │   ├── run.lock              held while the run is going, so no other run removes it
 │   ├── plan.json
 │   ├── report.json
+│   ├── junit.xml
 │   └── <slug>.log            one log per task and per build
 ├── tree.lock                 held while anything reads the source tree
 ├── locks/<slug>.lock         held while a task runs
@@ -142,6 +143,21 @@ waiting for locks and in zox itself.
 }
 ```
 
+## junit.xml
+
+Every `zox run` also writes `.zox/logs/<run_id>/junit.xml`, the same results as a JUnit report,
+which GitLab and other CI hosts can show. It has one test case for every task and build in the
+plan, in plan order, named by its ID, with the class name `zox`:
+
+| Outcome | In the test case |
+|---------|------------------|
+| passed | nothing |
+| failed | a `failure` with the reason, such as `failed (exit 1)` |
+| blocked or cancelled | a `skipped` with the reason, such as `blocked by lint` |
+
+It holds no task output, since a CI host hides your secrets in a job's log, but not in a file the
+job uploads. If zox can't write it, it prints a warning and exits as it would have.
+
 ## plan.json
 
 The plan is what zox decided to run, before running any of it. `zox graph --format json` prints
@@ -220,6 +236,7 @@ Git Bash script must spell the name in upper case, as `$PROGRAMFILES`.
 | `CLICOLOR_FORCE` | When non-empty and not `0`, the same as `FORCE_COLOR`. |
 | `TERM` | When unset, empty or `dumb`, zox prints plain lines instead of a live display. |
 | `CI` | When non-empty, zox prints plain lines instead of a live display. |
+| `GITHUB_STEP_SUMMARY` | On GitHub Actions, the file that holds the step's part of the run's page. When non-empty, `zox run` adds a table of the run to it, with the end of each failed task's log. `GITHUB_STEP_SUMMARY= uvx zox` turns the table off. |
 | `ZOX_CACHE_DIR` | Where zox keeps what it builds; a relative path counts from the directory zox runs in. See [The cache directory](#the-cache-directory). |
 | `XDG_CACHE_HOME` | When `ZOX_CACHE_DIR` is unset and this is an absolute path, zox's cache directory is `$XDG_CACHE_HOME/zox`. |
 | `HOME` | When neither is set, zox's cache directory is `$HOME/.cache/zox`. |

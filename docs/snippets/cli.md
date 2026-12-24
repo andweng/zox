@@ -12,6 +12,7 @@ zox <COMMAND>
 - [`zox run`](#zox-run): Run the selected tasks (the default command).
 - [`zox init`](#zox-init): Write tasks for the tools in the project's dependency groups.
 - [`zox add`](#zox-add): Add a task that runs COMMAND, given after `--`.
+- [`zox ci`](#zox-ci): Write a CI pipeline that runs the project's default tasks.
 - [`zox list`](#zox-list): List every task in declaration order.
 - [`zox graph`](#zox-graph): Print the exact plan `run` would execute.
 - [`zox dev`](#zox-dev): Build the project's dev environment (.venv by default) from the choices in [dev].
@@ -51,6 +52,16 @@ zox add <NAME> -- <COMMAND>...
 ```
 
 - `NAME`: The task's name.
+
+## `zox ci`
+
+Write a CI pipeline that runs the project's default tasks.
+
+```text
+zox ci <github|gitlab>
+```
+
+- `HOST`: Where the pipeline runs. Values: `github`, `gitlab`.
 
 ## `zox list`
 

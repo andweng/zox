@@ -396,7 +396,7 @@ pub fn render(t: &NewTask, prefix: &str) -> String {
 }
 
 /// `a`, `a and b`, `a, b and c`.
-fn and(items: &[String]) -> String {
+pub(crate) fn and(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),
@@ -405,12 +405,15 @@ fn and(items: &[String]) -> String {
 }
 
 /// The file `name` in `dir`, as a path from `cwd`, which is `dir` or below it.
-fn near(dir: &Path, cwd: &Path, name: &str) -> PathBuf {
+pub(crate) fn near(dir: &Path, cwd: &Path, name: &str) -> PathBuf {
     let up = cwd.strip_prefix(dir).map_or(0, |p| p.components().count());
     std::iter::repeat_n("..", up)
         .collect::<PathBuf>()
         .join(name)
 }
+
+/// For a project that has tasks to install and no `uv.lock`.
+pub const LOCK_NOTE: &str = "zox installs from uv.lock; run `uv lock` first.\n";
 
 /// `zox init`: tasks for the known tools the project's dependency groups reach, written to
 /// `[tool.zox]` in pyproject.toml, or to a new zox.toml.
@@ -507,10 +510,11 @@ pub fn init(cwd: &Path, zox_toml: bool) -> anyhow::Result<ExitCode> {
         }
     }
     if !root.join("uv.lock").is_file() {
-        out += "zox installs from uv.lock; run `uv lock` first.\n";
+        out += LOCK_NOTE;
     }
     out += "Add more with `zox add NAME -- COMMAND`. Run `zox` to run them, or `zox graph` to \
-            see the plan.\n";
+            see the plan.\n\
+            `zox ci github` or `zox ci gitlab` writes a CI pipeline that runs them.\n";
     crate::emit(&out)?;
     Ok(ExitCode::SUCCESS)
 }

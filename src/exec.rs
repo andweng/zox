@@ -1,6 +1,6 @@
 //! `zox run`: dispatches the plan through the scheduler, provisions each task's
 //! venv under the provisioning lock, runs its commands in the command environment, and writes one log
-//! per node plus a JSON report.
+//! per node plus the run's reports.
 
 use crate::ir::{
     BuildNode, CommandSpec, PackageMode, Runtime, TaskGraph, TaskSpec, slug, topo_order,
@@ -11,7 +11,7 @@ use crate::sched::{Outcome, RunStop, Scheduler};
 use crate::sys::{self, CtrlZ, Signals, StopCause};
 use crate::tui::{Finish, Recap, Summary};
 use crate::uv::{self, Uv};
-use crate::{template, term};
+use crate::{report, template, term};
 use anyhow::Context;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -32,6 +32,8 @@ pub struct RunOpts {
     pub tail: usize,
     /// The project's cache entry (`cache::entry`), which holds its envs, temp dirs and wheels.
     pub cache: PathBuf,
+    /// Where a GitHub job wants the run's table (`report::table`).
+    pub step_summary: Option<PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -56,6 +58,9 @@ pub struct TaskReport {
     pub blocked_by: Option<String>,
     /// Why the task's log is incomplete: its first failed write.
     pub log_error: Option<String>,
+    /// `Sink::whole_from`.
+    #[serde(skip)]
+    pub whole_from: u64,
 }
 
 /// A stop signal that ended the run before anything ran: `main` ends by it.
@@ -672,6 +677,7 @@ async fn execute(
             log: Arc::new(Mutex::new(file)),
             printer: printer.clone(),
             log_error: Default::default(),
+            whole_from: Default::default(),
         };
         sinks.insert(id.clone(), sink);
     }
@@ -854,6 +860,9 @@ async fn execute(
                 log: log_of(id),
                 blocked_by: sched.blocked_by(id).map(str::to_string),
                 log_error: sinks[id].log_error(),
+                whole_from: sinks[id]
+                    .whole_from
+                    .load(std::sync::atomic::Ordering::Relaxed),
             }
         })
         .collect();
@@ -887,6 +896,18 @@ async fn execute(
         seconds: report.seconds,
         report: as_shown(&file, root, &cwd),
     };
+    // Before the wait below, which a CI host's kill may cut short. A warning waits until the live
+    // display has given the terminal back.
+    let mut warnings = vec![];
+    let xml = logs.join("junit.xml");
+    if let Err(e) = std::fs::write(&xml, report::junit(&summary)) {
+        warnings.push(format!("cannot write {}: {e}", xml.display()));
+    }
+    if let Some(file) = &o.step_summary
+        && let Err(e) = report::append(file, &report::table(&summary, &report))
+    {
+        warnings.push(format!("{e:#}"));
+    }
     // Let the terminal catch up. After a cancellation, a stdout nobody reads holds the exit for
     // at most DRAIN; another stop signal ends the wait either way. The writer may then be stuck
     // on stdout, so the terminal's settings come back without it.
@@ -905,6 +926,9 @@ async fn execute(
             report.signal.get_or_insert(sig);
             term::restore();
         }
+    }
+    for w in warnings {
+        eprintln!("zox: warning: {w}");
     }
     // Every consumer of this run's wheels has installed them by now. A run killed before this
     // line leaves its wheel dir to a later run's prune. Failing to clean up changes no task's

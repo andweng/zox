@@ -58,6 +58,7 @@ fn environment() -> Vec<u16> {
         "TERM",
         "CI",
         "ZOX_CACHE_DIR",
+        "GITHUB_STEP_SUMMARY",
     ];
     let mut vars: Vec<(OsString, OsString)> = std::env::vars_os()
         .filter(|(k, _)| !dropped.iter().any(|d| k.eq_ignore_ascii_case(d)))

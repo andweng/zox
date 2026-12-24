@@ -302,12 +302,13 @@ fn no_config_error_suggests_init() {
 }
 
 #[test]
-fn families_named_init_still_run_with_zox_run() {
+fn families_named_like_a_command_still_run_with_zox_run() {
     let dir = common::lone(
         "[tasks.init]\nruntime = \"host\"\ncommands = [[\"x\"]]\n\n\
-         [tasks.add]\nruntime = \"host\"\ncommands = [[\"y\"]]\n",
+         [tasks.add]\nruntime = \"host\"\ncommands = [[\"y\"]]\n\n\
+         [tasks.ci]\nruntime = \"host\"\ncommands = [[\"z\"]]\n",
     );
-    for name in ["init", "add"] {
+    for name in ["init", "add", "ci"] {
         let o = zox(dir.path(), &["graph", name], None);
         assert_eq!(o.status.code(), Some(0), "{}", stderr(&o));
         assert!(

@@ -509,7 +509,7 @@ a [set](#sets) name selects what its entries name. Quote IDs in the shell, since
 special to it: `zox run 'test[python=3.13]'`.
 
 `zox NAME` runs the command `NAME` when there is one, so a family or set named `run`, `init`,
-`add`, `list`, `graph`, `cache`, `dev` or `help` runs only as `zox run NAME`. A family or set
+`add`, `ci`, `list`, `graph`, `cache`, `dev` or `help` runs only as `zox run NAME`. A family or set
 named `dev` also stops `zox dev`, which says so rather than guess which one you meant.
 
 Family and set names, matrix keys and matrix values can't be empty or contain `,`, `[`, `]`, `=`,
