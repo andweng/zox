@@ -1,0 +1,19 @@
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+zox:
+  image: ghcr.io/astral-sh/uv:trixie-slim
+  variables:
+    FORCE_COLOR: "1"
+  before_script:
+    - apt-get update -qq && apt-get install -qq -y --no-install-recommends git ca-certificates
+  script:
+    - uvx zox@0.4.0
+  artifacts:
+    when: always
+    paths:
+      - .zox/logs/*/report.json
+    reports:
+      junit: .zox/logs/*/junit.xml

@@ -697,31 +697,42 @@ pub fn add_builds(g: &mut TaskGraph) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Checks a selected plan against the checkout, for the files uv reads: a Python task that
-/// installs the project or dependency groups needs `pyproject.toml`, and a `locked` or `frozen`
-/// one that installs anything needs `uv.lock`. Checked after selection, so a project without
-/// them can still list its tasks and run the ones that do not need them.
+/// Checks a selected plan against the checkout, for the files uv reads. Checked after selection,
+/// so a project without them can still list its tasks and run the ones that do not need them.
 pub fn require_inputs(g: &TaskGraph, root: &Path) -> anyhow::Result<()> {
-    let (pyproject, lock) = (root.join("pyproject.toml"), root.join("uv.lock"));
+    require_pyproject(g, root)?;
+    require_lock(g, root)
+}
+
+/// A Python task that installs the project or dependency groups needs `pyproject.toml`.
+pub fn require_pyproject(g: &TaskGraph, root: &Path) -> anyhow::Result<()> {
+    let pyproject = root.join("pyproject.toml");
+    if pyproject.is_file() {
+        return Ok(());
+    }
     for t in g.tasks.values().filter(|t| t.runtime == Runtime::Python) {
-        let reads = match (t.package, t.env_spec.groups.is_empty()) {
-            (PackageMode::None, true) => None,
-            (PackageMode::None, false) => Some("dependency groups"),
-            _ => Some("the project"),
+        let what = match (t.package, t.env_spec.groups.is_empty()) {
+            (PackageMode::None, true) => continue,
+            (PackageMode::None, false) => "dependency groups",
+            _ => "the project",
         };
-        if let Some(what) = reads
-            && !pyproject.is_file()
-        {
-            bail!(
-                "task {} installs {what}, which needs {}",
-                t.id,
-                pyproject.display()
-            );
-        }
-        if !matches!(t.env_spec.mode, EnvMode::Resolved { .. })
-            && !t.is_empty_env()
-            && !lock.is_file()
-        {
+        bail!(
+            "task {} installs {what}, which needs {}",
+            t.id,
+            pyproject.display()
+        );
+    }
+    Ok(())
+}
+
+/// A `locked` or `frozen` Python task that installs anything needs `uv.lock`.
+pub fn require_lock(g: &TaskGraph, root: &Path) -> anyhow::Result<()> {
+    let lock = root.join("uv.lock");
+    if lock.is_file() {
+        return Ok(());
+    }
+    for t in g.tasks.values().filter(|t| t.runtime == Runtime::Python) {
+        if !matches!(t.env_spec.mode, EnvMode::Resolved { .. }) && !t.is_empty_env() {
             bail!(
                 "task {} has env_mode = \"locked\" or \"frozen\", which needs {}; run `uv lock` or use env_mode = \"resolved\"",
                 t.id,

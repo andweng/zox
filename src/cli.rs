@@ -27,6 +27,9 @@ pub enum Cmd {
     /// Add a task that runs COMMAND, given after `--`.
     #[command(override_usage = "zox add <NAME> -- <COMMAND>...")]
     Add(AddArgs),
+    /// Write a CI pipeline that runs the project's default tasks.
+    #[command(override_usage = "zox ci <github|gitlab>")]
+    Ci(CiArgs),
     /// List every task in declaration order.
     List,
     /// Print the exact plan `run` would execute.
@@ -52,6 +55,22 @@ pub struct InitArgs {
 pub struct AddArgs {
     /// The task's name.
     pub name: String,
+}
+
+#[derive(Args)]
+pub struct CiArgs {
+    /// Where the pipeline runs.
+    // Optional here so that `main` can say what a bare `zox ci` is, to a project with a task `ci`.
+    #[arg(value_enum)]
+    pub host: Option<CiHost>,
+}
+
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+pub enum CiHost {
+    /// GitHub Actions, in .github/workflows/zox.yml.
+    Github,
+    /// GitLab CI/CD, in .gitlab-ci.yml; if that exists, print the job to add to it.
+    Gitlab,
 }
 
 #[derive(Subcommand)]

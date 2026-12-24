@@ -1,6 +1,7 @@
 //! zox: a uv-native Python task runner that resolves its plan before running anything.
 
 pub mod cache;
+pub mod ci;
 pub mod cli;
 pub mod cond;
 pub mod config;

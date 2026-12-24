@@ -116,6 +116,10 @@ fn generated(rel: &str, want: &str) {
 #[ignore]
 fn bless() {
     std::fs::write(repo().join("docs/snippets/cli.md"), cli_markdown()).unwrap();
+    std::fs::create_dir_all(repo().join("docs/snippets/ci")).unwrap();
+    for (rel, want) in pipelines() {
+        std::fs::write(repo().join(rel), want).unwrap();
+    }
     let derived = repo().join("docs/examples/pyproject");
     let _ = std::fs::remove_dir_all(&derived);
     std::fs::create_dir_all(&derived).unwrap();
@@ -132,6 +136,36 @@ fn bless() {
 #[test]
 fn cli_page_is_current() {
     generated("docs/snippets/cli.md", &cli_markdown());
+}
+
+/// The pipelines the CI page shows: what `zox ci` writes for a project with no host tasks.
+fn pipelines() -> [(&'static str, String); 2] {
+    [
+        ("docs/snippets/ci/github.yml", zox::ci::github(&[])),
+        ("docs/snippets/ci/gitlab.yml", zox::ci::gitlab(&[])),
+    ]
+}
+
+#[test]
+fn ci_page_pipelines_are_current() {
+    for (rel, want) in pipelines() {
+        generated(rel, &want);
+    }
+}
+
+#[test]
+fn ci_pins_match_our_workflows() {
+    // Dependabot updates our own workflows, and this then asks for the same in src/ci.rs.
+    let ours = std::fs::read_to_string(repo().join(".github/workflows/ci.yml")).unwrap();
+    let theirs = zox::ci::github(&[]);
+    let pins: Vec<&str> = theirs.lines().filter(|l| l.contains("uses:")).collect();
+    assert_eq!(pins.len(), 2);
+    for pin in pins {
+        assert!(
+            ours.lines().any(|l| l.trim() == pin.trim()),
+            "ci.yml uses another version than src/ci.rs:\n{pin}"
+        );
+    }
 }
 
 #[test]

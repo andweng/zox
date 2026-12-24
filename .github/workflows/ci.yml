@@ -1,8 +1,8 @@
-# Checks formatting and lints, checks the workflows and the Dependabot config with zizmor, and runs
-# the whole test suite on Linux, macOS and Windows, on every push to a branch and every pull
-# request, with the Rust in rust-toolchain.toml. release.yml runs it too, for a tag. The tests run
-# real uv, which downloads the Pythons they ask for, and real Node, for the host tasks that run
-# Node tools through npx.
+# Checks formatting and lints, checks the workflows, the one `zox ci github` writes and the
+# Dependabot config with zizmor, and runs the whole test suite on Linux, macOS and Windows, on
+# every push to a branch and every pull request, with the Rust in rust-toolchain.toml. release.yml
+# runs it too, for a tag. The tests run real uv, which downloads the Pythons they ask for, and real
+# Node, for the host tasks that run Node tools through npx.
 name: ci
 
 on:
@@ -30,7 +30,7 @@ jobs:
         with:
           version: "0.13.17"
       # The token lets zizmor ask GitHub about the actions we pin, such as known vulnerabilities.
-      - run: uvx zizmor@1.33.1 .
+      - run: uvx zizmor@1.33.1 . docs/snippets/ci/github.yml
         env:
           GH_TOKEN: ${{ github.token }}
 

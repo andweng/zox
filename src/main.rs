@@ -170,6 +170,18 @@ fn run(cli: Cli, posargs: Vec<String>) -> anyhow::Result<ExitCode> {
         Some(Cmd::Add(args)) => {
             return zox::scaffold::add(&std::env::current_dir()?, &args.name, &posargs);
         }
+        Some(Cmd::Ci(args)) => {
+            let Some(host) = args.host else {
+                anyhow::bail!(
+                    "zox ci needs a host: `zox ci github` or `zox ci gitlab`; a task or set named \
+                     ci runs with `zox run ci`"
+                );
+            };
+            if !posargs.is_empty() {
+                anyhow::bail!("zox ci takes no arguments after `--`");
+            }
+            return zox::ci::main(&std::env::current_dir()?, host);
+        }
         Some(Cmd::Dev(args)) => return zox::dev::main(&args, &posargs),
         Some(Cmd::Run(args)) => return run_tasks(&args, posargs),
         None => return run_tasks(&cli.run, posargs),
