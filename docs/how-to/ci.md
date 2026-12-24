@@ -40,16 +40,8 @@ zox:
   image: ghcr.io/astral-sh/uv:trixie-slim
   variables:
     FORCE_COLOR: "1"
-    UV_CACHE_DIR: .uv-cache
-    UV_LINK_MODE: copy
-  cache:
-    key:
-      files: [uv.lock]
-    paths: [.uv-cache]
   script:
     - uvx zox
-  after_script:
-    - uv cache prune --ci
   artifacts:
     when: always
     paths:
@@ -59,11 +51,9 @@ zox:
 - The image has uv and a shell, which GitLab Runner needs, but no Python: as on GitHub, uv installs
   each version your tasks ask for. The distroless `ghcr.io/astral-sh/uv` image has no shell, so it
   can't run a job.
-- GitLab caches only paths inside the project, so `UV_CACHE_DIR` puts uv's cache there.
-  `uv cache prune --ci` keeps the wheels uv built and drops the ones it downloaded, which are quicker
-  to download again than to restore.
-- The project sits on a mount of its own, so uv can't hard-link files from its cache into zox's
-  environments. `UV_LINK_MODE: copy` makes uv copy them, without a warning in every task's log.
+- The job doesn't cache uv's downloads. GitLab caches only paths inside the project, and uv's cache
+  there ends up in the source distribution some build backends make, such as hatchling, which breaks
+  a task with `package = "sdist"`.
 
 ## Tools for host tasks
 
@@ -91,14 +81,8 @@ zox:
   image: ghcr.io/astral-sh/uv:trixie-slim
   variables:
     FORCE_COLOR: "1"
-    UV_CACHE_DIR: .uv-cache
-    UV_LINK_MODE: copy
     NODE_VERSION: "26.15.1"
     NODE_SHA256: "1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd"
-  cache:
-    key:
-      files: [uv.lock]
-    paths: [.uv-cache]
   before_script:
     - apt-get update -qq && apt-get install -qq -y --no-install-recommends curl ca-certificates libatomic1
     - curl -fsSLo node.tar.gz "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.gz"
@@ -106,8 +90,6 @@ zox:
     - tar -xzf node.tar.gz -C /usr/local --strip-components=1 --no-same-owner && rm node.tar.gz
   script:
     - uvx zox
-  after_script:
-    - uv cache prune --ci
   artifacts:
     when: always
     paths:
