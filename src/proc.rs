@@ -50,6 +50,18 @@ pub enum Stop {
 pub const DRAIN: Duration = Duration::from_secs(1);
 const MAX_LINE: u64 = 64 * 1024;
 
+/// What `Sink::write` gets. The log takes all of it.
+enum Text {
+    Command,
+    Line,
+    /// The first piece of a line longer than `MAX_LINE`, or a later one.
+    Piece {
+        first: bool,
+    },
+    /// A line whose end zox didn't wait for.
+    Unfinished,
+}
+
 /// Where one task's output goes: its log file and the shared terminal printer.
 #[derive(Clone)]
 pub struct Sink {
@@ -68,27 +80,22 @@ impl Sink {
     /// printer gets the lines in the log's order, under its lock, so it can tell where each
     /// lies in the log.
     pub fn line(&self, text: &str) {
-        self.write(text, false, false);
-    }
-
-    /// `line`, for a piece of a longer line.
-    fn piece(&self, text: &str) {
-        self.write(text, false, true);
+        self.write(text, Text::Line);
     }
 
     /// The command line that starts a section: `$ ` and `argv` as a shell would take it.
     pub fn command(&self, argv: &[String]) {
-        self.write(&command_line(argv), true, false);
+        self.write(&command_line(argv), Text::Command);
     }
 
-    fn write(&self, text: &str, command: bool, piece: bool) {
+    fn write(&self, text: &str, kind: Text) {
         let mut log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
         // One write per line: `writeln!` would make two, and a failure between them would leave
         // the line without its newline.
         let line = [text, "\n"].concat();
         let written = log.write_all(line.as_bytes());
         // A failed write may have left a piece, too.
-        if piece || written.is_err() {
+        if matches!(kind, Text::Piece { .. } | Text::Unfinished) || written.is_err() {
             let end = log.stream_position().unwrap_or(u64::MAX);
             self.whole_from.store(end, Relaxed);
         }
@@ -97,9 +104,10 @@ impl Sink {
         {
             self.printer.log_failed(&self.id, &e.to_string());
         }
-        match command {
-            true => self.printer.command(&self.id, text),
-            false => self.printer.line(&self.id, text),
+        match kind {
+            Text::Command => self.printer.command(&self.id, text),
+            Text::Piece { first } => self.printer.piece(&self.id, text, first),
+            Text::Line | Text::Unfinished => self.printer.line(&self.id, text),
         }
     }
 
@@ -261,12 +269,12 @@ fn incomplete_utf8_tail(buf: &[u8]) -> usize {
 
 /// Streams one pipe to the sink a line at a time. A line longer than `MAX_LINE` bytes is split,
 /// carrying an incomplete UTF-8 character to the next piece, so output without newlines never
-/// accumulates in memory. `buf` holds the unfinished line, so the caller can still flush it if
+/// accumulates in memory. `rest` holds the unfinished line, so the caller can still flush it if
 /// it stops this future before the pipe closes.
-async fn pump(stream: Option<impl AsyncRead + Unpin>, sink: &Sink, buf: &mut Vec<u8>) {
+async fn pump(stream: Option<impl AsyncRead + Unpin>, sink: &Sink, rest: &mut Rest) {
     let Some(stream) = stream else { return };
     let mut reader = BufReader::new(stream);
-    let mut split = false;
+    let Rest { buf, split } = &mut *rest;
     loop {
         match (&mut reader).take(MAX_LINE).read_until(b'\n', buf).await {
             Ok(0) | Err(_) => break,
@@ -283,23 +291,35 @@ async fn pump(stream: Option<impl AsyncRead + Unpin>, sink: &Sink, buf: &mut Vec
                 };
                 let cut = buf.len() - keep;
                 let text = String::from_utf8_lossy(&buf[..cut]);
-                match more || split {
-                    true => sink.piece(&text),
-                    false => sink.line(&text),
-                }
-                split = more;
+                let kind = match more || *split {
+                    true => Text::Piece { first: !*split },
+                    false => Text::Line,
+                };
+                sink.write(&text, kind);
+                *split = more;
                 buf.drain(..cut);
             }
         }
     }
-    flush(sink, buf);
+    flush(sink, rest);
 }
 
-/// Writes what `pump` read of a line it did not see the end of.
-fn flush(sink: &Sink, buf: &mut Vec<u8>) {
-    if !buf.is_empty() {
-        sink.piece(&String::from_utf8_lossy(buf));
-        buf.clear();
+/// What `pump` read of a line it did not see the end of.
+#[derive(Default)]
+struct Rest {
+    buf: Vec<u8>,
+    /// The line's first pieces are written.
+    split: bool,
+}
+
+fn flush(sink: &Sink, rest: &mut Rest) {
+    if !rest.buf.is_empty() {
+        let kind = match rest.split {
+            true => Text::Piece { first: false },
+            false => Text::Unfinished,
+        };
+        sink.write(&String::from_utf8_lossy(&rest.buf), kind);
+        rest.buf.clear();
     }
 }
 
@@ -388,12 +408,12 @@ async fn run_section(p: &Proc, sink: &Sink, mut cancel: watch::Receiver<Stop>) -
             }
         }
     };
-    let (mut out_buf, mut err_buf) = (Vec::new(), Vec::new());
+    let (mut out_rest, mut err_rest) = (Rest::default(), Rest::default());
     let (exit, drained) = {
         let pumps = async {
             tokio::join!(
-                pump(stdout, sink, &mut out_buf),
-                pump(stderr, sink, &mut err_buf)
+                pump(stdout, sink, &mut out_rest),
+                pump(stderr, sink, &mut err_rest)
             );
         };
         tokio::pin!(wait, pumps);
@@ -406,8 +426,8 @@ async fn run_section(p: &Proc, sink: &Sink, mut cancel: watch::Receiver<Stop>) -
         t.done();
     }
     if !drained {
-        flush(sink, &mut out_buf);
-        flush(sink, &mut err_buf);
+        flush(sink, &mut out_rest);
+        flush(sink, &mut err_rest);
         sink.line(&format!(
             "(stopped reading output: a process that left the command's {} still holds it open)",
             sys::TREE
@@ -904,7 +924,7 @@ mod tests {
         // Windows programs, Python's print among them, end lines with CRLF.
         let dir = TempDir::new().unwrap();
         let out: &[u8] = b"a\r\nprogress\rdone\r\nb\n";
-        pump(Some(out), &sink(&dir), &mut Vec::new()).await;
+        pump(Some(out), &sink(&dir), &mut Rest::default()).await;
         assert_eq!(log(&dir), "a\nprogress\rdone\nb\n");
     }
 

@@ -116,8 +116,8 @@ task's log, folded away:
   is cancelled or times out, GitHub signals only the step's shell, and `exec` puts zox in its place.
 - GitHub masks your secrets in the table as it does in the log. If a step hides zox's output, as
   `uvx zox > out.txt` does, the end of a failed task's log still shows on the run's page.
-- zox splits a line longer than 64 KiB, in the job's log too, and GitHub can't mask a secret that the
-  split falls in. On the run's page, a task's log starts below the last such line.
+- The end of a task's log starts below its last line longer than 64 KiB, since a
+  [split line](#the-output) could show part of a secret.
 - To run zox without the table, empty the variable that asks for it, ahead of `exec`:
   `GITHUB_STEP_SUMMARY= exec uvx zox`.
 
@@ -185,6 +185,9 @@ GitHub Actions and GitLab CI/CD both set `CI`, and with it zox prints plain line
 live display. Each line starts with the ID of the task that printed it, in brackets. Tasks run in
 parallel, so their lines interleave. The table at the end lists every task's outcome, and each failed task's log
 file.
+
+A line longer than 64 KiB is left out, with a note in its place. zox writes it to the task's log file
+in pieces, and a CI host can't mask a secret that is cut in two.
 
 zox doesn't wrap a task's output in collapsible sections, GitHub's `::group::` or GitLab's
 `section_start`, on purpose: a section holds consecutive lines, and lines from parallel tasks

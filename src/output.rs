@@ -505,6 +505,19 @@ impl Printer {
         self.output(id, line, true);
     }
 
+    /// Queues a piece of a line the log splits, as `line` does; plain, a note stands for the whole
+    /// line. A CI host masks secrets a line at a time, and would miss one cut in two.
+    pub fn piece(&self, id: &str, text: &str, first: bool) {
+        if self.live.is_some() {
+            self.line(id, text);
+        } else if first {
+            self.line(
+                id,
+                "(a line longer than 64 KiB is left out here; the task's log file has it)",
+            );
+        }
+    }
+
     fn output(&self, id: &str, text: &str, command: bool) {
         let mut prefixed = true;
         if let Some(l) = &self.live {

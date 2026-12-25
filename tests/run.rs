@@ -221,11 +221,8 @@ fn github_gets_a_table() {
     }
 }
 
-/// GitHub masks the summary a line at a time, so it would miss a secret whose line zox split.
-#[test]
-fn the_table_leaves_out_a_line_the_log_splits() {
-    let dir = project(
-        r#"[tool.zox.tasks.t]
+/// Prints a line whose first 64 KiB end in a secret, and fails.
+const SPLIT: &str = r#"[tool.zox.tasks.t]
 package = "none"
 commands = [["python", "-c", """
 import sys, time
@@ -237,8 +234,29 @@ print(' tail', flush=True)
 print('last')
 sys.exit(1)
 """]]
-"#,
+"#;
+
+/// CI hosts mask secrets a line at a time, and would miss one that zox printed as two pieces.
+#[test]
+fn a_line_the_log_splits_is_not_printed() {
+    let dir = project(SPLIT);
+    let o = zox(dir.path(), &["run", "t"]);
+    assert_eq!(code(&o), Some(1));
+    let out = String::from_utf8_lossy(&o.stdout);
+    let note = "[t] (a line longer than 64 KiB is left out here; the task's log file has it)\n";
+    let shown = format!("{note}[t] between\n[t] last\n");
+    assert!(out.contains(&shown), "{out}");
+    assert!(
+        !out.contains("xxx") && !out.contains("[t] 2secret"),
+        "{out}"
     );
+    assert!(log(&report(dir.path()), "t").contains("xhunter\nbetween\n2secret tail\nlast\n"));
+}
+
+/// GitHub masks the summary the same way.
+#[test]
+fn the_table_leaves_out_a_line_the_log_splits() {
+    let dir = project(SPLIT);
     let o = on_github(dir.path(), "summary.md", &["run", "t"]);
     assert_eq!(code(&o), Some(1));
     let md = std::fs::read_to_string(dir.path().join("summary.md")).unwrap();
