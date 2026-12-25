@@ -30,3 +30,7 @@ interactive = true
 env_mode = "locked"
 groups = ["docs"]
 commands = [["sphinx-autobuild", "docs", "docs/_build"]]
+
+[dependency-groups]
+test = []
+docs = []

@@ -8,6 +8,7 @@ use crate::ir::{
     TaskSpec, short_hash,
 };
 use crate::options::{Kind, OptDecl, decls, literal};
+use crate::scaffold::normalize;
 use crate::template::{Mode, Template, Vars, escape};
 use anyhow::{Context, bail};
 use indexmap::IndexMap;
@@ -704,11 +705,12 @@ pub fn require_inputs(g: &TaskGraph, root: &Path) -> anyhow::Result<()> {
     require_lock(g, root)
 }
 
-/// A Python task that installs the project or dependency groups needs `pyproject.toml`.
+/// A Python task that installs the project or dependency groups needs `pyproject.toml`, which
+/// must define the groups and extras the task names.
 pub fn require_pyproject(g: &TaskGraph, root: &Path) -> anyhow::Result<()> {
     let pyproject = root.join("pyproject.toml");
     if pyproject.is_file() {
-        return Ok(());
+        return require_defined(g, root);
     }
     for t in g.tasks.values().filter(|t| t.runtime == Runtime::Python) {
         let what = match (t.package, t.env_spec.groups.is_empty()) {
@@ -721,6 +723,52 @@ pub fn require_pyproject(g: &TaskGraph, root: &Path) -> anyhow::Result<()> {
             t.id,
             pyproject.display()
         );
+    }
+    Ok(())
+}
+
+/// Stops at a group or extra `pyproject.toml` doesn't define, which uv would reject only once
+/// other tasks had started. Names it can't be sure of are left to uv.
+fn require_defined(g: &TaskGraph, root: &Path) -> anyhow::Result<()> {
+    let (_, doc) = read_toml(&root.join("pyproject.toml"))?;
+    let project = doc.get("project");
+    let workspace = doc.get("tool").and_then(|t| t.get("uv")?.get("workspace"));
+    // At a workspace root with no `[project]`, uv also takes the members' groups and extras.
+    let groups: Option<Vec<String>> = (project.is_some() || workspace.is_none()).then(|| {
+        let facts = crate::scaffold::Facts::from_doc(&doc, root);
+        facts.groups.into_keys().collect()
+    });
+    // Without a `[project]` that lists them all, the build backend may define extras.
+    let dynamic = project
+        .and_then(|p| p.get("dynamic")?.as_array())
+        .is_some_and(|d| {
+            d.iter()
+                .any(|f| f.as_str() == Some("optional-dependencies"))
+        });
+    let extras: Option<Vec<String>> = project.filter(|_| !dynamic).map(|p| {
+        p.get("optional-dependencies")
+            .and_then(|e| e.as_table())
+            .map(|e| e.keys().cloned().collect())
+            .unwrap_or_default()
+    });
+    for t in g.tasks.values().filter(|t| t.runtime == Runtime::Python) {
+        for (what, wanted, defined) in [
+            ("group", &t.env_spec.groups, &groups),
+            ("extra", &t.env_spec.extras, &extras),
+        ] {
+            let Some(defined) = defined else { continue };
+            let known = |n: &String| defined.iter().any(|d| normalize(d) == normalize(n));
+            if let Some(n) = wanted.iter().find(|n| !known(n)) {
+                bail!(
+                    "task {} installs {what} {n:?}, which pyproject.toml doesn't define; it has {}",
+                    t.id,
+                    match defined.is_empty() {
+                        true => "none".into(),
+                        false => defined.join(", "),
+                    }
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -1733,7 +1781,8 @@ mod tests {
     fn lockfile_is_required_only_by_selected_locked_tasks() {
         let dir = fixture(
             "[tool.zox.tasks.lint]\nenv_mode = \"resolved\"\npackages = [\"ruff\"]\n\
-             [tool.zox.tasks.t]\ngroups = [\"test\"]\n",
+             [tool.zox.tasks.t]\ngroups = [\"test\"]\n\
+             [dependency-groups]\ntest = []\n",
             false,
         );
         let p = parse(dir.path()).expect("a missing uv.lock is not a config error");
@@ -2391,6 +2440,88 @@ mod tests {
     fn lone_zox_toml_parses() {
         let g = all(lone("[tasks.t]\ncommands = [[\"true\"]]\n").path(), &[]);
         assert!(g.tasks.contains_key("t"));
+    }
+
+    #[test]
+    fn undefined_groups_and_extras_are_rejected() {
+        let check = |pyproject: &str, task: &str| {
+            let dir = fixture(pyproject, true);
+            fs::write(
+                dir.path().join("zox.toml"),
+                format!("[tasks.t]\ncommands = [[\"python\"]]\n{task}\n"),
+            )
+            .unwrap();
+            let p = parse(dir.path()).unwrap();
+            let g = plan(&p, &request(vec!["t".into()], &[]), &Host::current()).unwrap();
+            require_inputs(&g, dir.path()).map_err(|e| format!("{e:#}"))
+        };
+        let project = "[project]\nname = \"p\"\n";
+        let both = format!(
+            "{project}[project.optional-dependencies]\nfast = []\nFull_X = []\n\
+             [dependency-groups]\ntest = []\nDocs_Build = []\n"
+        );
+        let legacy = format!("{project}[tool.uv]\ndev-dependencies = []\n");
+        let dynamic = format!("{project}dynamic = [\"optional-dependencies\"]\n");
+        let bare = "[dependency-groups]\nlint = []\n";
+        let workspace = format!("{bare}[tool.uv.workspace]\nmembers = [\"m\"]\n");
+        let member = format!("{project}{workspace}");
+        let group = |n: &str| format!("groups = [{n:?}]");
+        let extra = |n: &str| format!("package = \"editable\"\nextras = [{n:?}]");
+
+        for (pyproject, task) in [
+            (both.as_str(), group("test")),
+            (&both, group("docs.build")),
+            (&both, extra("full-x")),
+            (&legacy, group("dev")),
+            (bare, group("lint")),
+            // Only uv can tell: a build backend or a workspace member may define these.
+            (&dynamic, extra("fats")),
+            (bare, extra("fats")),
+            (&workspace, group("tset")),
+            (&workspace, extra("fats")),
+        ] {
+            check(pyproject, &task).unwrap_or_else(|e| panic!("{pyproject}\n{task}: {e}"));
+        }
+        let no = "which pyproject.toml doesn't define; it has";
+        for (pyproject, task, want) in [
+            (
+                both.as_str(),
+                group("tset"),
+                format!("task t installs group \"tset\", {no} test, Docs_Build"),
+            ),
+            (
+                &both,
+                extra("fats"),
+                format!("task t installs extra \"fats\", {no} fast, Full_X"),
+            ),
+            (
+                &legacy,
+                group("test"),
+                format!("task t installs group \"test\", {no} dev"),
+            ),
+            (
+                project,
+                group("dev"),
+                format!("task t installs group \"dev\", {no} none"),
+            ),
+            (
+                bare,
+                group("dev"),
+                format!("task t installs group \"dev\", {no} lint"),
+            ),
+            (
+                &member,
+                group("dev"),
+                format!("task t installs group \"dev\", {no} lint"),
+            ),
+            (
+                &dynamic,
+                group("dev"),
+                format!("task t installs group \"dev\", {no} none"),
+            ),
+        ] {
+            assert_eq!(check(pyproject, &task), Err(want), "{pyproject}\n{task}");
+        }
     }
 
     #[test]

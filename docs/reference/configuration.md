@@ -33,7 +33,8 @@ A `zox.toml` needs no `pyproject.toml` beside it. A task needs `pyproject.toml` 
 reads it: a Python task whose [`package`](#package) is not `none`, or that installs
 [`groups`](#groups). A `locked` or `frozen` task that installs anything also needs `uv.lock`.
 Host tasks, and a Python task with `package = "none"` and no groups, need neither. zox checks
-this for the tasks you select, before anything runs, and names the task and the missing file.
+this for the tasks you select, before anything runs, and names the task and the missing file. It
+does the same for a group or extra that `pyproject.toml` doesn't define, and lists the ones it has.
 
 The config has two top-level tables: `tasks`, where each `[tasks.NAME]` table declares one task
 family, and `env`, the [project environment](#project-environment).

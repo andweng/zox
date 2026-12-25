@@ -169,7 +169,8 @@ fn missing_lockfile_fails_only_plans_that_need_it() {
     std::fs::write(
         dir.path().join("pyproject.toml"),
         "[tool.zox.tasks.lint]\nenv_mode = \"resolved\"\npackages = [\"ruff\"]\n\
-         [tool.zox.tasks.test]\ndefault = false\ngroups = [\"test\"]\n",
+         [tool.zox.tasks.test]\ndefault = false\ngroups = [\"test\"]\n\
+         [dependency-groups]\ntest = []\n",
     )
     .unwrap();
     assert_eq!(zox(dir.path(), &["list"]).status.code(), Some(0));
@@ -177,6 +178,24 @@ fn missing_lockfile_fails_only_plans_that_need_it() {
     let o = zox(dir.path(), &["graph", "test"]);
     assert_eq!(o.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&o.stderr).contains("uv lock"));
+}
+
+#[test]
+fn an_undefined_group_stops_the_plan_before_any_task() {
+    let dir = project(
+        "[tool.zox.tasks.first]\nruntime = \"host\"\ncommands = [[\"echo\", \"first ran\"]]\n\
+         [tool.zox.tasks.test]\ngroups = [\"tset\"]\ncommands = [[\"python\", \"-V\"]]\n",
+    );
+    for args in [["graph"], ["run"]] {
+        let o = zox(dir.path(), &args);
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(o.stdout.is_empty(), "{args:?}");
+        assert!(
+            stderr.contains("zox: error: task test installs group \"tset\""),
+            "{args:?}: {stderr}"
+        );
+    }
 }
 
 #[test]

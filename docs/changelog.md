@@ -14,6 +14,9 @@ This page lists the changes in each release of zox, newest first.
   have a `.gitlab-ci.yml`, zox prints the job to add to it. [Run in CI](how-to/ci.md) describes both
   files and the reports.
 - A task or set named `ci` now runs only as `zox run ci`, as `init` and `add` do.
+- A name in `groups` or `extras` that `pyproject.toml` doesn't define now stops `zox run` and
+  `zox graph` before any task starts, with an error that lists the names it has. Before, the run
+  failed only when uv built that task's environment.
 - In CI, and wherever zox prints plain lines, a line longer than 64 KiB is left out of zox's output,
   with a note in its place; the task's log file has it. zox printed such a line in pieces, and a
   secret cut in two showed up unmasked in the job's log.
