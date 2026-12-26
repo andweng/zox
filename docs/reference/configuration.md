@@ -463,7 +463,7 @@ logic beyond this belongs in a script that a task runs.
 ## Placeholders
 
 Placeholders put values into strings. zox replaces them while it plans, so `zox graph` shows the
-result, except `{cpus}`, which is known only when the task starts.
+result, except `{cpus}` and `{tmp}`, which it fills in when the task starts.
 
 | Placeholder | Value | Where |
 | --- | --- | --- |
@@ -471,10 +471,17 @@ result, except `{cpus}`, which is known only when the task starts.
 | `{opt.NAME}` | The task's value for option `NAME`. | As `{matrix.KEY}`, and `cpus` |
 | `{root}` | The project root, as an absolute path. | As `{matrix.KEY}` |
 | `{cpus}` | The CPUs the task reserved. | `argv` and `env` values |
+| `{tmp}` | The task's temp directory, as an absolute path. | A task's `argv` and `env` values |
 | `{posargs}` | The arguments after `--`, as separate arguments; nothing when there are none. | A whole `argv` item only |
 
 Write `{{` and `}}` for literal braces. An unknown placeholder is an error. Arguments after `--`
 and option values are inserted as they are, never expanded.
+
+`{tmp}` is the directory in [`ZOX_TMPDIR`](files.md#variables-zox-sets-for-tasks), which each task
+has to itself. zox creates it but never empties it, so a task finds what its last run left there. For
+a pytest run that starts clean, use `"--basetemp={tmp}/pytest"`: pytest empties that folder first.
+`{tmp}` is an error in the [dev environment](#dev-environment) and in the project environment below,
+since the commands of `zox dev` have no such directory.
 
 ## Project environment
 

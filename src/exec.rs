@@ -315,7 +315,7 @@ pub(crate) fn command_env(
     cmd: &CommandSpec,
     cpus: usize,
     act: Activation,
-    tmp: Option<&Path>,
+    tmp: Option<&str>,
     color: bool,
     columns: Option<usize>,
 ) -> anyhow::Result<BTreeMap<String, String>> {
@@ -326,7 +326,10 @@ pub(crate) fn command_env(
         env.remove("PYTHONPATH");
     }
     for (k, v) in t.env.iter().chain(&cmd.env) {
-        env.insert(sys::env_name(k).into_owned(), template::dispatch(v, cpus)?);
+        env.insert(
+            sys::env_name(k).into_owned(),
+            template::dispatch(v, cpus, tmp)?,
+        );
     }
     if cfg!(windows) {
         // Python writes to a pipe in the ANSI code page otherwise, which can't spell `✓`.
@@ -355,7 +358,7 @@ pub(crate) fn command_env(
         Activation::Host => {}
     }
     if let Some(tmp) = tmp {
-        env.insert("ZOX_TMPDIR".into(), utf8(tmp)?);
+        env.insert("ZOX_TMPDIR".into(), tmp.into());
     }
     Ok(env)
 }
@@ -386,6 +389,7 @@ async fn task(
     };
     let tmp = run.cache.join("tmp").join(slug(&t.id));
     std::fs::create_dir_all(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
+    let tmp = utf8(&tmp)?;
     let mut ran = Ran {
         env_id,
         provision_seconds,
@@ -396,7 +400,7 @@ async fn task(
         let argv = cmd
             .argv
             .iter()
-            .map(|a| template::dispatch(a, cpus))
+            .map(|a| template::dispatch(a, cpus, Some(&tmp)))
             .collect::<anyhow::Result<Vec<_>>>()?;
         let cwd = match cmd.cwd.as_ref().or(t.cwd.as_ref()) {
             Some(dir) => root.join(dir),
@@ -998,7 +1002,7 @@ mod tests {
     #[test]
     fn command_env_host_adds_no_venv() {
         let t = crate::ir::tests::task("t", "t", vec![]);
-        let tmp = Path::new("tmp-dir");
+        let tmp = "tmp-dir";
         let env = command_env(
             &t,
             &plain("x"),
@@ -1034,7 +1038,7 @@ mod tests {
             &cmd,
             1,
             Activation::Venv(Path::new(r"C:\v")),
-            Some(Path::new(r"C:\tmp")),
+            Some(r"C:\tmp"),
             false,
             None,
         )
