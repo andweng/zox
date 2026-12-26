@@ -285,13 +285,13 @@ pub(crate) fn check(kind: &Kind, v: &str, label: &str) -> anyhow::Result<String>
 }
 
 /// Whether `s` holds a placeholder that would expand were it a template: `{root}`, `{cpus}`,
-/// `{posargs}`, `{matrix.KEY}`, or `{opt.NAME}`. Other braces, as in JSON, are plain text.
+/// `{tmp}`, `{posargs}`, `{matrix.KEY}`, or `{opt.NAME}`. Other braces, as in JSON, are plain text.
 fn names_placeholder(s: &str) -> bool {
     s.split('{')
         .skip(1)
         .filter_map(|p| p.split_once('}'))
         .any(|(name, _)| {
-            matches!(name, "root" | "cpus" | "posargs")
+            crate::template::VARS.contains(&name)
                 || name.starts_with("matrix.")
                 || name.starts_with("opt.")
         })
@@ -584,6 +584,7 @@ present = { type = "flag", default = { file = "marker" } }
             "{root}/build",
             "{opt.y}",
             "-n{cpus}",
+            "{tmp}/x",
             "{matrix.python}",
             "{posargs}",
         ] {

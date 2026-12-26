@@ -18,6 +18,7 @@ This page maps tox's concepts to zox's and walks through moving a `tox.toml` to 
 | `labels`, `tox -m NAME` | A [set](../reference/configuration.md#sets), run as `zox run NAME` |
 | `skip_install`, `package`, `use_develop` | [`package`](../reference/configuration.md#package): `none`, `editable`, `wheel` or `sdist` |
 | `{posargs}` | `{posargs}` |
+| `{env_tmp_dir}` | [`{tmp}`](../reference/configuration.md#placeholders), which zox doesn't empty before each run |
 | `tox -e NAME` | `zox run NAME` |
 | `tox -p` | `zox`: tasks run in parallel by default |
 

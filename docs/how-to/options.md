@@ -116,6 +116,7 @@ it, and a command's `env` overrides both. See
 | `{matrix.KEY}` | The task's value for matrix key `KEY` |
 | `{root}` | The project root, as an absolute path |
 | `{cpus}` | The CPUs the task reserved |
+| `{tmp}` | The task's temp directory, as an absolute path |
 | `{posargs}` | The arguments after `--` |
 
 [Placeholders](../reference/configuration.md#placeholders) says where each one can go.
