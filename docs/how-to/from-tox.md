@@ -12,7 +12,7 @@ This page maps tox's concepts to zox's and walks through moving a `tox.toml` to 
 | `deps` | [`groups`](../reference/configuration.md#groups) with a `uv.lock`, or [`packages`](../reference/configuration.md#packages) with `env_mode = "resolved"` and no lock file: see [Dependencies](#dependencies) |
 | `set_env` | [`env`](../reference/configuration.md#env), or the [project environment](../reference/configuration.md#project-environment) for every task |
 | `pass_env` | Nothing to set: zox passes your whole environment through, as nox does |
-| `allowlist_externals` | Nothing to set: a task can run any program on `PATH` |
+| `allowlist_externals` | [`external`](../reference/configuration.md#external). It only turns off a warning: a task can run any program on `PATH` |
 | An environment that only runs programs from outside it, with no `deps` | A [host task](host-tasks.md), with `runtime = "host"` and no environment |
 | `depends` | [`depends_on`](../reference/configuration.md#depends_on) |
 | `labels`, `tox -m NAME` | A [set](../reference/configuration.md#sets), run as `zox run NAME` |

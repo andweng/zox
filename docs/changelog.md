@@ -14,6 +14,10 @@ This page lists the changes in each release of zox, newest first.
   have a `.gitlab-ci.yml`, zox prints the job to add to it. [Run in CI](how-to/ci.md) describes both
   files and the reports.
 - A task or set named `ci` now runs only as `zox run ci`, as `init` and `add` do.
+- A Python task that runs a program its environment lacks now gets a warning that names the program
+  zox found on `PATH`, in the task's output and after the run's summary. Before, a task that forgot
+  its `groups` could pass with a tool installed elsewhere, and nothing said so.
+  [`external`](reference/configuration.md#external) lists the programs a task may run this way.
 - `{tmp}` in a task's `argv` and `env` values is the path of the task's temp directory, the one in
   `ZOX_TMPDIR`, as in `"--basetemp={tmp}/pytest"`. An option whose default contains `{tmp}` is now
   an error, as with the other [placeholders](reference/configuration.md#placeholders).

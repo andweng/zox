@@ -13,6 +13,7 @@ noxfile.
 | `session.install(...)` | [`groups`](../reference/configuration.md#groups) with a `uv.lock`, or [`packages`](../reference/configuration.md#packages) with `env_mode = "resolved"` and no lock file |
 | `session.install(".")`, `session.install("-e", ".")` | `package = "wheel"`, `package = "editable"`: see [`package`](../reference/configuration.md#package) |
 | `session.run(...)` | [`commands`](../reference/configuration.md#commands) |
+| `session.run(..., external=True)` | [`external`](../reference/configuration.md#external), a list of programs |
 | `session.posargs` | `{posargs}` |
 | `session.create_tmp()` | [`{tmp}`](../reference/configuration.md#placeholders), which zox never empties |
 | `session.env`, `env=` | [`env`](../reference/configuration.md#env) |
