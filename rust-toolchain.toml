@@ -1,5 +1,5 @@
 # The Rust that builds and lints zox, here and in CI, so a new release's lints arrive in one
 # Dependabot pull request instead of failing CI on a commit that passed locally.
 [toolchain]
-channel = "1.100.1"
+channel = "1.101.0"
 components = ["clippy", "rustfmt"]
