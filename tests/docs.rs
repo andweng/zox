@@ -372,10 +372,16 @@ fn pyproject_form_prefixes_only_table_headers() {
 fn examples_resolve() {
     let examples = examples();
     assert!(!examples.is_empty());
+    // Every group and extra the examples name.
+    let pyproject = format!(
+        "{}[project.optional-dependencies]\ncpu = []\nopencv = []\nonnx = []\n\
+         [dependency-groups]\ndev = []\nlint = []\ntype = []\ntest = []\ndocs = []\n",
+        common::PYPROJECT
+    );
     for src in examples {
         let name = src.display();
         let dir = tempfile::TempDir::new().unwrap();
-        std::fs::write(dir.path().join("pyproject.toml"), common::PYPROJECT).unwrap();
+        std::fs::write(dir.path().join("pyproject.toml"), &pyproject).unwrap();
         std::fs::copy(&src, dir.path().join("zox.toml")).unwrap();
         std::fs::write(dir.path().join("uv.lock"), "").unwrap();
         let p = zox::config::parse(dir.path()).unwrap_or_else(|e| panic!("{name}: {e:#}"));
