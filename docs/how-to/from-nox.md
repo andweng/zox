@@ -14,6 +14,7 @@ noxfile.
 | `session.install(".")`, `session.install("-e", ".")` | `package = "wheel"`, `package = "editable"`: see [`package`](../reference/configuration.md#package) |
 | `session.run(...)` | [`commands`](../reference/configuration.md#commands) |
 | `session.posargs` | `{posargs}` |
+| `session.create_tmp()` | [`{tmp}`](../reference/configuration.md#placeholders), which zox never empties |
 | `session.env`, `env=` | [`env`](../reference/configuration.md#env) |
 | `requires=` | [`depends_on`](../reference/configuration.md#depends_on) |
 | `tags=`, `nox -t NAME` | A [set](../reference/configuration.md#sets), run as `zox run NAME` |

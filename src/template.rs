@@ -1,17 +1,17 @@
 //! Placeholder expansion. Plan time expands `{matrix.KEY}`, `{opt.NAME}`, and `{root}`;
-//! dispatch time expands `{cpus}`. `{{`/`}}` are literal braces.
+//! dispatch time expands `{cpus}` and `{tmp}`. `{{`/`}}` are literal braces.
 
-use anyhow::bail;
+use anyhow::{Context, anyhow, bail};
 use indexmap::IndexMap;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// The placeholders with fixed names: `{root}`, `{cpus}` and `{posargs}`.
-#[cfg(test)]
-pub(crate) const VARS: [&str; 3] = [ROOT, CPUS, POSARGS];
+/// The placeholders with fixed names: `{root}`, `{cpus}`, `{tmp}` and `{posargs}`.
+pub(crate) const VARS: [&str; 4] = [ROOT, CPUS, TMP, POSARGS];
 const ROOT: &str = "root";
 const CPUS: &str = "cpus";
+const TMP: &str = "tmp";
 const POSARGS: &str = "posargs";
 /// The placeholders that name a matrix key or an option: `{matrix.KEY}` and `{opt.NAME}`.
 #[cfg(test)]
@@ -31,9 +31,10 @@ pub struct Vars<'a> {
 pub enum Mode {
     /// `cwd`, `packages`, `python`, `depends_on`: fully expanded and unescaped at plan time.
     Final,
-    /// `argv` tokens: `{cpus}`, `{posargs}`, and escapes survive until dispatch.
+    /// `argv` tokens: `{cpus}`, `{tmp}`, `{posargs}`, and escapes survive until dispatch.
     Argv,
-    /// `env` values: `{cpus}` and escapes survive until dispatch; `{posargs}` is an error.
+    /// `env` values: `{cpus}`, `{tmp}` and escapes survive until dispatch; `{posargs}` is an
+    /// error.
     Env,
 }
 
@@ -99,6 +100,7 @@ enum Part {
     Text(String),
     Root,
     Cpus,
+    Tmp,
     Posargs,
     Matrix(String),
     Opt(String),
@@ -106,8 +108,8 @@ enum Part {
 
 impl Template {
     /// Checks `s` for syntax, for the matrix keys and options declared where it is written
-    /// (`None` allows none; only their names matter), and for `mode`: `{cpus}` only in argv and
-    /// env values, `{posargs}` only as a whole argv token.
+    /// (`None` allows none; only their names matter), and for `mode`: `{cpus}` and `{tmp}` only in
+    /// argv and env values, `{posargs}` only as a whole argv token.
     pub fn parse<O>(
         s: &str,
         mode: Mode,
@@ -123,6 +125,8 @@ impl Template {
                 Tok::Var(ROOT) => Part::Root,
                 Tok::Var(CPUS) if mode != Mode::Final => Part::Cpus,
                 Tok::Var(CPUS) => bail!("{{cpus}} is only allowed in argv and env values: {s:?}"),
+                Tok::Var(TMP) if mode != Mode::Final => Part::Tmp,
+                Tok::Var(TMP) => return Err(misplaced_tmp(s)),
                 Tok::Var(POSARGS) if mode == Mode::Argv && s == "{posargs}" => Part::Posargs,
                 Tok::Var(POSARGS) if mode == Mode::Argv => {
                     bail!("{{posargs}} must be a whole argv token, not part of {s:?}")
@@ -155,8 +159,8 @@ impl Template {
     }
 
     /// The text for the IR, in the mode it was parsed for: raw in `Final`; in `Argv` and `Env`,
-    /// text and values escaped, and `{cpus}` and `{posargs}` kept for later. `v` must hold every
-    /// matrix key and option this template was validated against: a missing one panics.
+    /// text and values escaped, and `{cpus}`, `{tmp}` and `{posargs}` kept for later. `v` must
+    /// hold every matrix key and option this template was validated against: a missing one panics.
     pub fn render(&self, v: &Vars) -> String {
         let mut out = String::new();
         for p in &self.parts {
@@ -166,10 +170,13 @@ impl Template {
                 Part::Matrix(k) => v.matrix[k].as_str().into(),
                 Part::Opt(o) => v.options[o].as_str().into(),
                 Part::Cpus => "{cpus}".into(),
+                Part::Tmp => "{tmp}".into(),
                 Part::Posargs => "{posargs}".into(),
             };
             match (self.mode, p) {
-                (_, Part::Cpus | Part::Posargs) | (Mode::Final, _) => out.push_str(&value),
+                (_, Part::Cpus | Part::Tmp | Part::Posargs) | (Mode::Final, _) => {
+                    out.push_str(&value)
+                }
                 _ => out.push_str(&escape(&value)),
             }
         }
@@ -193,9 +200,21 @@ impl Template {
         matches!(self.parts.as_slice(), [Part::Posargs])
     }
 
+    /// An error if this names `{tmp}`, for commands that run in no task.
+    pub fn check_no_tmp(&self) -> anyhow::Result<()> {
+        match self.parts.iter().any(|p| matches!(p, Part::Tmp)) {
+            true => Err(misplaced_tmp(&self.src)),
+            false => Ok(()),
+        }
+    }
+
     pub fn src(&self) -> &str {
         &self.src
     }
+}
+
+fn misplaced_tmp(s: &str) -> anyhow::Error {
+    anyhow!("{{tmp}} is only allowed in a task's argv and env values: {s:?}")
 }
 
 /// Doubles every brace, so the text passes through a later expansion unchanged.
@@ -203,8 +222,9 @@ pub fn escape(s: &str) -> String {
     s.replace('{', "{{").replace('}', "}}")
 }
 
-/// Dispatch-time pass over an `Argv` or `Env` string: expands `{cpus}` and unescapes braces.
-pub fn dispatch(s: &str, cpus: usize) -> anyhow::Result<String> {
+/// Dispatch-time pass over an `Argv` or `Env` string: expands `{cpus}` and `{tmp}`, the task's
+/// temp directory, and unescapes braces.
+pub fn dispatch(s: &str, cpus: usize, tmp: Option<&str>) -> anyhow::Result<String> {
     let mut out = String::with_capacity(s.len());
     for tok in scan(s)? {
         match tok {
@@ -212,6 +232,7 @@ pub fn dispatch(s: &str, cpus: usize) -> anyhow::Result<String> {
             Tok::Open => out.push('{'),
             Tok::Close => out.push('}'),
             Tok::Var(CPUS) => out.push_str(&cpus.to_string()),
+            Tok::Var(TMP) => out.push_str(tmp.context("{tmp} needs a task")?),
             Tok::Var(name) => bail!("{{{name}}} cannot be expanded at dispatch: {s:?}"),
         }
     }
@@ -265,6 +286,8 @@ mod tests {
         assert_eq!(render("{{x}}", Mode::Final), "{x}");
         assert_eq!(render("-n{cpus}", Mode::Argv), "-n{cpus}");
         assert_eq!(render("{cpus}", Mode::Env), "{cpus}");
+        assert_eq!(render("--dir={tmp}/x", Mode::Argv), "--dir={tmp}/x");
+        assert_eq!(render("{tmp}", Mode::Env), "{tmp}");
         assert_eq!(
             render("django~={matrix.django}.0", Mode::Final),
             "django~=5.0.0"
@@ -280,6 +303,11 @@ mod tests {
             ("a{b", Mode::Final, "unmatched"),
             ("a}b", Mode::Final, "unmatched"),
             ("-n{cpus}", Mode::Final, "{cpus}"),
+            (
+                "{tmp}/x",
+                Mode::Final,
+                "{tmp} is only allowed in a task's argv and env values",
+            ),
             ("{posargs}", Mode::Env, "whole argv token"),
             ("{posargs}", Mode::Final, "whole argv token"),
             ("--x={posargs}", Mode::Argv, "must be a whole argv token"),
@@ -313,11 +341,15 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_expands_cpus_and_unescapes() {
-        assert_eq!(dispatch("-n{cpus}", 4).unwrap(), "-n4");
-        assert_eq!(dispatch("{{cpus}}", 4).unwrap(), "{cpus}");
-        assert_eq!(dispatch("case[{{a}}]", 1).unwrap(), "case[{a}]");
-        assert!(dispatch("{root}", 1).is_err());
+    fn dispatch_expands_cpus_and_tmp_and_unescapes() {
+        let tmp = Some("/c/{t}");
+        assert_eq!(dispatch("-n{cpus}", 4, tmp).unwrap(), "-n4");
+        assert_eq!(dispatch("{{cpus}}", 4, tmp).unwrap(), "{cpus}");
+        assert_eq!(dispatch("case[{{a}}]", 1, None).unwrap(), "case[{a}]");
+        assert_eq!(dispatch("-d={tmp}/x", 1, tmp).unwrap(), "-d=/c/{t}/x");
+        assert_eq!(dispatch("{{tmp}}", 1, tmp).unwrap(), "{tmp}");
+        assert!(dispatch("{tmp}", 1, None).is_err());
+        assert!(dispatch("{root}", 1, tmp).is_err());
     }
 
     #[test]

@@ -554,12 +554,15 @@ pub fn parse(root: &Path) -> anyhow::Result<Project> {
         matrix: None,
         posargs: false,
     };
+    let env = env_items(&zox.env, &bare)
+        .and_then(|env| no_tmp(env.values()).map(|()| env))
+        .with_context(|| format!("in {label}[{prefix}env]"))?;
     let header = format!("{label}[{prefix}dev]");
     let dev = dev(zox.dev, header.clone()).with_context(|| format!("in {header}"))?;
     let mut p = Project {
         root: root.to_path_buf(),
         file,
-        env: env_items(&zox.env, &bare).with_context(|| format!("in {label}[{prefix}env]"))?,
+        env,
         families: IndexMap::new(),
         cells: IndexMap::new(),
         sets: IndexMap::new(),
@@ -646,10 +649,24 @@ fn dev(v: Option<toml::Value>, header: String) -> anyhow::Result<Dev> {
             bail!("zox dev takes no posargs: {{posargs}} in command {}", i + 1);
         }
     }
+    let commands = &family.commands;
+    let items = commands
+        .iter()
+        .flat_map(|c| c.argv.iter().chain(c.env.values()));
+    no_tmp(items)?;
     Ok(Dev {
         family,
         uv_default_groups: only.groups.is_none(),
     })
+}
+
+/// Rejects `{tmp}` where `zox dev`'s commands read it, in `[dev]` and the project `[env]`: they
+/// run in no task, so they have no temp directory.
+fn no_tmp<'a>(items: impl IntoIterator<Item = &'a Item>) -> anyhow::Result<()> {
+    items
+        .into_iter()
+        .flat_map(|it| it.values.iter().chain(&it.otherwise))
+        .try_for_each(Template::check_no_tmp)
 }
 
 /// Each option's `{ dev = "NAME" }` sources, as (option, NAME).
@@ -2225,6 +2242,37 @@ mod tests {
                 "[tool.zox.dev]\noptions.{n} = {{ default = \"x\" }}\n"
             ));
             assert!(e.contains(n), "{n}: {e}");
+        }
+    }
+
+    #[test]
+    fn tmp_is_only_for_tasks() {
+        for (toml, table) in [
+            ("[tool.zox.env]\nA = \"{tmp}\"\n", "[tool.zox.env]"),
+            (
+                "[tool.zox.env]\nA = { value = \"{tmp}\", when = { env.CI = true } }\n",
+                "[tool.zox.env]",
+            ),
+            (
+                "[tool.zox.dev]\ncommands = [[\"echo\", \"{tmp}\"]]\n",
+                "[tool.zox.dev]",
+            ),
+            (
+                "[tool.zox.dev]\ncommands = [[\"echo\", { add = [\"x\"], when = { env.CI = true }, else = [\"{tmp}\"] }]]\n",
+                "[tool.zox.dev]",
+            ),
+            (
+                "[tool.zox.dev]\ncommands = [{ argv = [\"echo\"], env = { A = \"{tmp}\" } }]\n",
+                "[tool.zox.dev]",
+            ),
+            (
+                "[tool.zox.tasks.t]\ncwd = \"{tmp}\"\n",
+                "[tool.zox.tasks.t]",
+            ),
+        ] {
+            let e = load_err(toml);
+            let want = "{tmp} is only allowed in a task's argv and env values";
+            assert!(e.contains(want) && e.contains(table), "{toml}: {e}");
         }
     }
 

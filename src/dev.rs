@@ -177,7 +177,7 @@ pub fn main(args: &DevArgs, posargs: &[String]) -> anyhow::Result<ExitCode> {
         let argv = cmd
             .argv
             .iter()
-            .map(|a| template::dispatch(a, cpus))
+            .map(|a| template::dispatch(a, cpus, None))
             .collect::<anyhow::Result<Vec<_>>>()?;
         let env = exec::command_env(
             spec,

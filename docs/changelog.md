@@ -14,6 +14,9 @@ This page lists the changes in each release of zox, newest first.
   have a `.gitlab-ci.yml`, zox prints the job to add to it. [Run in CI](how-to/ci.md) describes both
   files and the reports.
 - A task or set named `ci` now runs only as `zox run ci`, as `init` and `add` do.
+- `{tmp}` in a task's `argv` and `env` values is the path of the task's temp directory, the one in
+  `ZOX_TMPDIR`, as in `"--basetemp={tmp}/pytest"`. An option whose default contains `{tmp}` is now
+  an error, as with the other [placeholders](reference/configuration.md#placeholders).
 - A name in `groups` or `extras` that `pyproject.toml` doesn't define now stops `zox run` and
   `zox graph` before any task starts, with an error that lists the names it has. Before, the run
   failed only when uv built that task's environment.

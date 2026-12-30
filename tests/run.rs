@@ -67,6 +67,28 @@ fn builds_live_in_the_cache_not_the_project() {
     );
 }
 
+#[test]
+fn tmp_is_the_tasks_temp_directory() {
+    let dir = project(
+        "[tool.zox.tasks.t]\nenv = { A = \"{tmp}/a\" }\n\
+         commands = [{ argv = [\"python\", \"-c\", \"import os, sys; print(sys.argv[1:], os.environ['A'], os.environ['B'])\", \"--dir={tmp}\", \"{{tmp}}\", \"{posargs}\"], env = { B = \"{tmp}\" } }]\n",
+    );
+    // An argument after `--` is never expanded.
+    let o = zox(dir.path(), &["run", "t", "--", "{tmp}"]);
+    assert_eq!(code(&o), Some(0));
+    let r = report(dir.path());
+    let entry = cache_entry(&as_cwd(dir.path()));
+    let tmp = entry.join("tmp").join(zox::ir::slug("t"));
+    let tmp = tmp.display().to_string();
+    // As Python shows a string, where a backslash is doubled.
+    let shown = tmp.replace('\\', "\\\\");
+    let want = format!("['--dir={shown}', '{{tmp}}', '{{tmp}}'] {tmp}/a {tmp}");
+    assert!(log(&r, "t").contains(&want), "{want}\n{}", log(&r, "t"));
+    // The plan keeps the placeholder, so it doesn't differ from machine to machine.
+    let g = String::from_utf8(zox(dir.path(), &["graph", "t"]).stdout).unwrap();
+    assert!(g.contains("--dir={tmp}") && !g.contains(&shown), "{g}");
+}
+
 fn code(o: &Output) -> Option<i32> {
     if o.status.code().is_none_or(|c| c == 2) {
         eprintln!("stdout: {}", String::from_utf8_lossy(&o.stdout));

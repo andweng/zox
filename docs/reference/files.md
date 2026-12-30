@@ -200,8 +200,8 @@ Each item of `commands`:
 | `cwd` | string or null | The command's working directory, or `null` for the task's. |
 | `allow_failure` | boolean | Whether a failure is logged as a warning and the task carries on. |
 
-`{cpus}` stays as written in `argv` and `env`: zox fills it in when the command starts, with the
-CPUs the task was given.
+`{cpus}` and `{tmp}` stay as written in `argv` and `env`: zox fills them in when the command starts,
+with the CPUs the task was given and the path of its temp directory.
 
 Each value in `builds`:
 
@@ -251,7 +251,7 @@ Git Bash script must spell the name in upper case, as `$PROGRAMFILES`.
 | `VIRTUAL_ENV` | A Python task's environment, `envs/<slug>` in the project's cache entry. zox leaves it alone for a host task. |
 | `PATH` | For a Python task, the environment's `bin` directory (`Scripts` on Windows), then the `PATH` the task would otherwise get. A host task gets that `PATH` unchanged. |
 | `UV_PROJECT_ENVIRONMENT` | A Python task's environment, so `uv run` and `uv sync` inside the task use it. zox leaves it alone for a host task. |
-| `ZOX_TMPDIR` | `tmp/<slug>` in the project's cache entry, a directory of the task's own that persists between runs. |
+| `ZOX_TMPDIR` | `tmp/<slug>` in the project's cache entry, a directory of the task's own that persists between runs. A command's arguments can name it as [`{tmp}`](configuration.md#placeholders). |
 | `FORCE_COLOR`, `CLICOLOR_FORCE`, `PY_COLORS` | `1`, when zox colors its own output and the task doesn't set them, so tools that check for a terminal color theirs too. |
 | `COLUMNS` | The width left for task output, when zox runs in a terminal, unless the task is interactive or sets it. |
 | `PYTHONIOENCODING` | `utf-8` on Windows, unless the task sets it, so Python can write any character to zox's pipes. |
