@@ -85,6 +85,9 @@ pub struct TaskSpec {
     pub python: Option<String>,
     pub package: PackageMode,
     pub env_spec: EnvSpec,
+    /// Programs a Python task may run from `PATH` with no warning.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub external: Vec<String>,
     /// Environment variables set for every command.
     pub env: BTreeMap<String, String>,
     pub depends_on: Vec<DependencyRef>,
@@ -382,6 +385,7 @@ pub(crate) mod tests {
                 extras: vec![],
                 packages: vec![],
             },
+            external: vec![],
             env: BTreeMap::new(),
             depends_on,
             build_dep: None,

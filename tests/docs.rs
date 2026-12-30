@@ -633,6 +633,7 @@ const PLAN_INTERNAL: &[&str] = &[
     "tasks.*.interactive",
     "tasks.*.package",
     "tasks.*.env_spec",
+    "tasks.*.external",
     "tasks.*.build_dep",
     "tasks.*.cwd",
     "tasks.*.source",
@@ -649,6 +650,7 @@ commands = [["ruff", "check", "."]]
 [tasks.frozen]
 env_mode = "frozen"
 groups = ["dev"]
+external = ["true"]
 commands = [["true"]]
 
 [tasks.test]

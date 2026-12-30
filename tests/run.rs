@@ -1710,3 +1710,68 @@ fn commands_read_no_input_even_when_zox_has_some() {
     let r = report(dir.path());
     assert!(log(&r, "t").contains("read=''"), "{}", log(&r, "t"));
 }
+
+#[test]
+fn a_program_the_environment_lacks_runs_with_a_warning() {
+    let dir = project(
+        "[tool.zox.tasks.t]\nmatrix = { n = [\"1\", \"2\"] }\n\
+         commands = [[\"zoxtool\"], [\"zoxtool\"], [\"python\", \"-V\"], [\"uv\", \"--version\"]]\n\
+         [tool.zox.tasks.allowed]\nexternal = [\"zoxtool\"]\ncommands = [[\"zoxtool\"]]\n\
+         [tool.zox.tasks.path]\ncommands = [[\"bin/zoxtool\"]]\n\
+         [tool.zox.tasks.host]\nruntime = \"host\"\ncommands = [[\"zoxtool\"]]\n",
+    );
+    let bin = as_cwd(dir.path()).join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    // Windows runs the `.cmd` file, and Unix the one without an extension.
+    std::fs::write(bin.join("zoxtool.cmd"), "@echo ran\r\n").unwrap();
+    std::fs::write(bin.join("zoxtool"), "#!/bin/sh\necho ran\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(bin.join("zoxtool"), mode).unwrap();
+        // A thread of this test binary may have forked while the script was open for writing:
+        // wait until it can be executed (ETXTBSY).
+        while Command::new(bin.join("zoxtool")).output().is_err() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    let host = std::env::var_os("PATH").unwrap();
+    let path = std::iter::once(bin.clone()).chain(std::env::split_paths(&host));
+    let path = std::env::join_paths(path).unwrap();
+    let run = |args: &[&str]| {
+        let o = command(env!("CARGO_BIN_EXE_zox"))
+            .args(args)
+            .current_dir(dir.path())
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        assert_eq!(code(&o), Some(0), "{args:?}");
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (text(&o.stdout), text(&o.stderr))
+    };
+    let (out, err) = run(&["run", "t"]);
+    // Once in each task's output, and once for the family after the summary.
+    let in_task = "warning: zoxtool isn't in the task's environment; running ";
+    assert_eq!(out.matches(in_task).count(), 2, "{out}");
+    assert_eq!(out.matches("isn't in").count(), 2, "{out}");
+    let at_end = "zox: warning: zoxtool isn't in the environment of t; ";
+    assert_eq!(err.matches(at_end).count(), 1, "{err}");
+    assert_eq!(err.lines().count(), 2, "{err}");
+    let found = bin.join("zoxtool").display().to_string();
+    assert!(err.contains(&found), "{found}: {err}");
+    assert!(err.contains("external = [\"zoxtool\"]"), "{err}");
+
+    let mut quiet = vec!["allowed", "host"];
+    if cfg!(unix) {
+        quiet.push("path");
+    }
+    for t in quiet {
+        let (out, err) = run(&["run", t]);
+        assert!(out.contains("ran"), "{t}: {out}");
+        assert!(
+            !out.contains("isn't in") && err.is_empty(),
+            "{t}: {out}{err}"
+        );
+    }
+}

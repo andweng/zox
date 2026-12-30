@@ -103,6 +103,8 @@ struct RawTask {
     #[serde(default)]
     packages: Vec<toml::Value>,
     #[serde(default)]
+    external: Vec<String>,
+    #[serde(default)]
     env: BTreeMap<String, toml::Value>,
     #[serde(default)]
     depends_on: Vec<toml::Value>,
@@ -140,7 +142,7 @@ struct RawCommand {
 }
 
 /// Keys only a Python task takes. A key counts once written, even with its default value.
-const PYTHON_KEYS: [&str; 7] = [
+const PYTHON_KEYS: [&str; 8] = [
     "python",
     "package",
     "env_mode",
@@ -148,6 +150,7 @@ const PYTHON_KEYS: [&str; 7] = [
     "groups",
     "extras",
     "packages",
+    "external",
 ];
 
 /// Checks that a host task, in its table as written, sets none of the Python-only keys.
@@ -1406,6 +1409,7 @@ impl Project {
                 extras: pick(&fam.extras, &mut f),
                 packages: pick(&fam.packages, &mut f),
             },
+            external: raw.external.clone(),
             env: task_env,
             depends_on: Vec::new(),
             build_dep: None,
@@ -2415,6 +2419,7 @@ mod tests {
             "groups = []",
             "extras = []",
             "packages = []",
+            "external = []",
         ];
         for line in python_only {
             let key = line.split(' ').next().unwrap();

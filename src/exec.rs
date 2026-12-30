@@ -105,6 +105,8 @@ struct Ran {
     wheel: Option<uv::Wheel>,
     /// Why it failed, for its row: `exit 3`, `error`, `log write failed`.
     why: Option<String>,
+    /// The programs its environment lacked, and the ones from `PATH` it ran instead.
+    outside: Vec<(String, PathBuf)>,
 }
 
 impl Ran {
@@ -426,6 +428,16 @@ async fn task(
             cwd,
             interactive: t.interactive,
         };
+        if let Some(found) = outside(t, &p, act)
+            && !ran.outside.iter().any(|(name, _)| *name == p.argv[0])
+        {
+            sink.line(&format!(
+                "warning: {} isn't in the task's environment; running {}",
+                p.argv[0],
+                found.display()
+            ));
+            ran.outside.push((p.argv[0].clone(), found));
+        }
         sink.stage(&match n {
             1 => format!("running {}", p.argv[0]),
             _ => format!("running {} ({}/{n})", p.argv[0], k + 1),
@@ -453,6 +465,23 @@ async fn task(
         }
     }
     Ok(ran)
+}
+
+/// The program from the rest of `PATH` that `p` runs because the task's venv lacks it. Not one
+/// the task names by its path or lists in `external`, nor uv, which every Python task has at hand.
+fn outside(t: &TaskSpec, p: &Proc, act: Activation) -> Option<PathBuf> {
+    let Activation::Venv(venv) = act else {
+        return None;
+    };
+    let name = Path::new(&p.argv[0]);
+    if name.components().count() > 1
+        || matches!(p.argv[0].as_str(), "uv" | "uvx")
+        || t.external.contains(&p.argv[0])
+    {
+        return None;
+    }
+    let path = p.env.get("PATH").map(std::ffi::OsStr::new);
+    proc::which(name, path, &p.cwd).filter(|found| !found.starts_with(venv))
 }
 
 /// Provisions a Python task's venv, under the source-tree lock, after the builds dispatched with
@@ -848,10 +877,19 @@ async fn execute(
         }
     }
 
+    // Each program from outside, with the families that ran it: one fix covers a whole matrix.
+    let mut outside: BTreeMap<(String, PathBuf), Vec<&str>> = BTreeMap::new();
     let tasks = order
         .iter()
         .map(|id| {
             let r = ran.remove(id).unwrap_or_default();
+            for o in r.outside {
+                let families = outside.entry(o).or_default();
+                let family = g.tasks[id].family.as_str();
+                if !families.contains(&family) {
+                    families.push(family);
+                }
+            }
             TaskReport {
                 id: id.clone(),
                 runtime: g.tasks.get(id).map_or(Runtime::Python, |t| t.runtime),
@@ -902,7 +940,17 @@ async fn execute(
     };
     // Before the wait below, which a CI host's kill may cut short. A warning waits until the live
     // display has given the terminal back.
-    let mut warnings = vec![];
+    let mut warnings: Vec<String> = outside
+        .iter()
+        .map(|((name, found), families)| {
+            format!(
+                "{name} isn't in the environment of {}; {} ran instead\n  \
+                 install it with `groups` or `packages`, or allow it with external = [{name:?}]",
+                families.join(", "),
+                found.display()
+            )
+        })
+        .collect();
     let xml = logs.join("junit.xml");
     if let Err(e) = std::fs::write(&xml, report::junit(&summary)) {
         warnings.push(format!("cannot write {}: {e}", xml.display()));

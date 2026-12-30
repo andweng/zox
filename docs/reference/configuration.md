@@ -53,7 +53,8 @@ How zox prepares the task's environment. Default: `python`.
   caller's `PATH`, and the task needs no uv.
 
 The keys only a Python task reads (`python`, `package`, `env_mode`, `resolution`, `groups`,
-`extras` and `packages`) are an error on a host task, even when written with their default value.
+`extras`, `packages` and `external`) are an error on a host task, even when written with their
+default value.
 `runtime` is a plain string: it takes no placeholders or conditions. In a host task, matrix keys
 named `python` and `resolution` are plain values.
 
@@ -81,6 +82,19 @@ it. Not allowed with `package = "none"`, which doesn't install the project. Defa
 A list of requirements to install, written as for pip (`"ruff>=0.9"`). Only allowed with
 `env_mode = "resolved"`: in `locked` and `frozen` modes everything comes from `uv.lock`, so add
 the requirement to a dependency group instead. Default: none.
+
+### `external`
+
+A list of programs the task may run from `PATH`, such as `["git"]`. Default: none.
+
+When the task's environment doesn't have the program a command names, zox runs the one on `PATH`
+and prints a warning that says which, in the task's output and again after the run's summary. That
+catches a task that forgot its `groups` and passed with a tool installed elsewhere on the machine.
+Listing the program here turns the warning off for it. Write it as the command does, with no
+placeholders.
+
+zox doesn't warn about `uv` and `uvx`, about a program named by its path, or about programs that
+your command starts itself.
 
 ### `env_mode`
 
